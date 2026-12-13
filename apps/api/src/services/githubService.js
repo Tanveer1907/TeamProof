@@ -1,28 +1,24 @@
+import { webhookSecret } from '../config/local.js';
 import crypto from 'crypto';
-import { User } from '../models/User.js';
+import { Membership } from '../models/Membership.js';
 
 export function isGitHubAppConfigured() {
-  return Boolean(
-    process.env.GITHUB_APP_ID &&
-      process.env.GITHUB_PRIVATE_KEY &&
-      process.env.GITHUB_WEBHOOK_SECRET
-  );
+  return false;
 }
 
 export function getAppSlug() {
-  return process.env.GITHUB_APP_SLUG || 'teamproof-app';
+  return 'local-fixture';
 }
 
-export function getAppInstallUrl(state) {
-  const slug = getAppSlug();
-  const stateQuery = state ? `?state=${encodeURIComponent(state)}` : '';
-  return `https://github.com/apps/${slug}/installations/new${stateQuery}`;
+export function getAppInstallUrl() {
+  return null;
 }
 
 /**
  * Generates an RS256 signed JWT for GitHub App authentication.
  */
 export function generateAppJWT() {
+  if (!isGitHubAppConfigured()) throw new Error('Live GitHub disabled');
   const appId = process.env.GITHUB_APP_ID;
   let privateKey = process.env.GITHUB_PRIVATE_KEY;
 
@@ -125,7 +121,7 @@ export async function listInstallationRepositories(installationId) {
  * Verifies HMAC SHA-256 webhook signatures from GitHub.
  */
 export function verifyWebhookSignature(rawBody, signatureHeader) {
-  const secret = process.env.GITHUB_WEBHOOK_SECRET;
+  const secret = webhookSecret;
   if (!secret || !signatureHeader || !rawBody) {
     return false;
   }
@@ -145,29 +141,14 @@ export function verifyWebhookSignature(rawBody, signatureHeader) {
   }
 }
 
-/**
- * Resolves a GitHub author to a TeamProof project member.
- */
-export async function findMappedContributor(project, githubUsername, githubEmail) {
-  const cleanUsername = githubUsername?.toLowerCase().trim();
-
-  // 1. Explicit project contributor mapping
-  if (cleanUsername && project.githubContributorMappings && project.githubContributorMappings.length > 0) {
-    const matched = project.githubContributorMappings.find((m) => m.githubUsername.toLowerCase() === cleanUsername);
-    if (matched) {
-      return matched.user.toString();
-    }
+// An explicit username mapping is an unverified candidate. Never match by email.
+export async function findMappedContributor(project, githubUsername) {
+  if (!githubUsername) return undefined;
+  const mapping = project.githubContributorMappings?.find(m => m.githubUsername === githubUsername.toLowerCase());
+  if (!mapping || !await Membership.exists({ project: project._id, user: mapping.user, status: 'active' })) {
+    return undefined;
   }
-
-  // 2. Email matching against TeamProof user accounts
-  if (githubEmail) {
-    const userByEmail = await User.findOne({ email: githubEmail.toLowerCase().trim() }).select('_id');
-    if (userByEmail) {
-      return userByEmail._id.toString();
-    }
-  }
-
-  return undefined;
+  return mapping.user;
 }
 
 /**
@@ -206,7 +187,7 @@ export async function syncRepositoryActivities(project) {
         const authorName = commit.commit?.author?.name;
         const message = commit.commit?.message;
 
-        const contributorId = await findMappedContributor(project, authorLogin, authorEmail);
+        const contributorId = await findMappedContributor(project, authorLogin);
 
         await GitHubActivity.findOneAndUpdate(
           {
@@ -233,16 +214,16 @@ export async function syncRepositoryActivities(project) {
               githubAuthorName: authorName,
               githubAuthorEmail: authorEmail,
               githubAuthorAvatar: commit.author?.avatar_url,
-              ...(contributorId ? { contributor: contributorId } : {}),
+              ...(contributorId ? { candidate: contributorId } : {}),
             },
           },
-          { upsert: true, new: true }
+          { upsert: true, returnDocument: 'after' }
         );
         syncedCommits++;
       }
     }
   } catch (err) {
-    console.error('Error syncing commits from GitHub:', err);
+    console.error('GitHub commit synchronization failed');
   }
 
   // 2. Fetch recent pull requests from GitHub
@@ -290,16 +271,16 @@ export async function syncRepositoryActivities(project) {
               occurredAt: new Date(pr.updated_at || pr.created_at || Date.now()),
               githubUsername: authorLogin ? authorLogin.toLowerCase() : undefined,
               githubAuthorAvatar: pr.user?.avatar_url,
-              ...(contributorId ? { contributor: contributorId } : {}),
+              ...(contributorId ? { candidate: contributorId } : {}),
             },
           },
-          { upsert: true, new: true }
+          { upsert: true, returnDocument: 'after' }
         );
         syncedPRs++;
       }
     }
   } catch (err) {
-    console.error('Error syncing pull requests from GitHub:', err);
+    console.error('GitHub pull request synchronization failed');
   }
 
   // Clear mock seed records so feed strictly shows genuine repository activity

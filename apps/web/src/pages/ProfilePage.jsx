@@ -1,4 +1,5 @@
-import React, { useState } from 'react';
+import { AccountData } from './AccountData.jsx';
+import React, { useEffect, useState } from 'react';
 import {
   User as UserIcon,
   Mail,
@@ -14,7 +15,7 @@ import { useAuth } from '../context/AuthContext.jsx';
 import { api } from '../services/api.js';
 
 export const ProfilePage = () => {
-  const { user, updateProfile } = useAuth();
+  const { user, updateProfile, sessionRevoked } = useAuth();
 
   // Profile edit form
   const [name, setName] = useState(user?.name || '');
@@ -22,6 +23,14 @@ export const ProfilePage = () => {
   const [profileSaving, setProfileSaving] = useState(false);
   const [profileSuccess, setProfileSuccess] = useState('');
   const [profileError, setProfileError] = useState('');
+
+  const [editing, setEditing] = useState(false);
+  useEffect(() => {
+    if (!editing) {
+      setName(user?.name ?? '');
+      setBio(user?.bio ?? '');
+    }
+  }, [user?.name, user?.bio, editing]);
 
   // Password change form
   const [currentPassword, setCurrentPassword] = useState('');
@@ -31,17 +40,18 @@ export const ProfilePage = () => {
   const [showNewPassword, setShowNewPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [pwSaving, setPwSaving] = useState(false);
-  const [pwSuccess, setPwSuccess] = useState('');
   const [pwError, setPwError] = useState('');
 
   const handleUpdateProfile = async (e) => {
     e.preventDefault();
     setProfileError('');
     setProfileSuccess('');
+    if (name.trim().length < 2) return setProfileError('Enter at least two characters for your name.');
     setProfileSaving(true);
 
     try {
-      await updateProfile(name, bio);
+      await updateProfile(name.trim(), bio.trim());
+      setEditing(false);
       setProfileSuccess('Profile details saved successfully.');
     } catch (err) {
       setProfileError(err.message || 'Failed to update profile.');
@@ -53,10 +63,9 @@ export const ProfilePage = () => {
   const handleChangePassword = async (e) => {
     e.preventDefault();
     setPwError('');
-    setPwSuccess('');
 
-    if (newPassword.length < 6) {
-      setPwError('New password must be at least 6 characters.');
+    if ([...newPassword].length < 15) {
+      setPwError('New password must be at least 15 characters.');
       return;
     }
 
@@ -71,10 +80,7 @@ export const ProfilePage = () => {
         currentPassword,
         newPassword,
       });
-      setPwSuccess('Password changed successfully.');
-      setCurrentPassword('');
-      setNewPassword('');
-      setConfirmPassword('');
+      sessionRevoked();
     } catch (err) {
       setPwError(err.message || 'Failed to change password.');
     } finally {
@@ -99,10 +105,10 @@ export const ProfilePage = () => {
         <div className="w-20 h-20 rounded-2xl bg-[#15966A] dark:bg-[#15966A] text-white font-bold text-2xl flex items-center justify-center shadow-md">
           {user?.avatar || user?.name?.substring(0, 2).toUpperCase() || 'U'}
         </div>
-        <div className="flex-1 text-center sm:text-left space-y-1">
+        <div className="flex-1 min-w-0 max-w-full [overflow-wrap:anywhere] text-center sm:text-left space-y-1">
           <h2 className="text-lg font-bold text-[#172B21] dark:text-[#F1F5F3]">{user?.name}</h2>
           <div className="flex flex-wrap items-center justify-center sm:justify-start gap-3 text-xs text-[#52665A] dark:text-[#858F8C]">
-            <span className="flex items-center gap-1.5">
+            <span className="flex min-w-0 max-w-full items-center gap-1.5">
               <Mail className="w-3.5 h-3.5" />
               <span>{user?.email}</span>
             </span>
@@ -127,25 +133,29 @@ export const ProfilePage = () => {
           </div>
 
           {profileSuccess && (
-            <div className="p-3 rounded-lg bg-[#EAF6EE] dark:bg-[#133827] text-[#15966A] dark:text-[#35B982] text-xs flex items-center gap-2 border border-[#DFE9E1] dark:border-[#30383A]">
+            <div role="status" className="p-3 rounded-lg bg-[#EAF6EE] dark:bg-[#133827] text-[#15966A] dark:text-[#35B982] text-xs flex items-center gap-2 border border-[#DFE9E1] dark:border-[#30383A]">
               <CheckCircle2 className="w-4 h-4 shrink-0" />
               <span>{profileSuccess}</span>
             </div>
           )}
 
           {profileError && (
-            <div className="p-3 rounded-lg bg-red-50 dark:bg-red-950/40 text-[#DC5555] dark:text-[#F07878] text-xs flex items-center gap-2 border border-red-200 dark:border-red-900/40">
+            <div role="alert" className="p-3 rounded-lg bg-red-50 dark:bg-red-950/40 text-[#DC5555] dark:text-[#F07878] text-xs flex items-center gap-2 border border-red-200 dark:border-red-900/40">
               <AlertCircle className="w-4 h-4 shrink-0" />
               <span>{profileError}</span>
             </div>
           )}
 
-          <form onSubmit={handleUpdateProfile} className="space-y-4">
+          <form method="post" onSubmit={handleUpdateProfile} onChange={() => {
+            setEditing(true);
+            setProfileSuccess('');
+            setProfileError('');
+          }} className="space-y-4">
             <div>
-              <label className="block text-xs font-semibold text-[#172B21] dark:text-[#F1F5F3] mb-1">
+              <label htmlFor="profile-name" className="block text-xs font-semibold text-[#172B21] dark:text-[#F1F5F3] mb-1">
                 Full Name
               </label>
-              <input
+              <input id="profile-name" minLength={2} maxLength={50} disabled={profileSaving} autoComplete="name"
                 type="text"
                 required
                 value={name}
@@ -155,10 +165,10 @@ export const ProfilePage = () => {
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-[#172B21] dark:text-[#F1F5F3] mb-1">
+              <label htmlFor="profile-email" className="block text-xs font-semibold text-[#172B21] dark:text-[#F1F5F3] mb-1">
                 Email Address (Read-only)
               </label>
-              <input
+              <input id="profile-email"
                 type="email"
                 disabled
                 value={user?.email || ''}
@@ -170,10 +180,10 @@ export const ProfilePage = () => {
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-[#172B21] dark:text-[#F1F5F3] mb-1">
+              <label htmlFor="profile-role" className="block text-xs font-semibold text-[#172B21] dark:text-[#F1F5F3] mb-1">
                 User Role (Read-only)
               </label>
-              <input
+              <input id="profile-role"
                 type="text"
                 disabled
                 value={user?.role?.toUpperCase() || ''}
@@ -182,10 +192,10 @@ export const ProfilePage = () => {
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-[#172B21] dark:text-[#F1F5F3] mb-1">
+              <label htmlFor="profile-bio" className="block text-xs font-semibold text-[#172B21] dark:text-[#F1F5F3] mb-1">
                 Short Bio / Academic Specialty
               </label>
-              <textarea
+              <textarea id="profile-bio" maxLength={500} disabled={profileSaving}
                 rows={3}
                 placeholder="e.g. 5th Semester Computer Science student specializing in backend architecture..."
                 value={bio}
@@ -214,29 +224,24 @@ export const ProfilePage = () => {
             <h3 className="text-sm font-bold text-[#172B21] dark:text-[#F1F5F3]">Security & Password</h3>
           </div>
 
-          {pwSuccess && (
-            <div className="p-3 rounded-lg bg-[#EAF6EE] dark:bg-[#133827] text-[#15966A] dark:text-[#35B982] text-xs flex items-center gap-2 border border-[#DFE9E1] dark:border-[#30383A]">
-              <CheckCircle2 className="w-4 h-4 shrink-0" />
-              <span>{pwSuccess}</span>
-            </div>
-          )}
-
           {pwError && (
-            <div className="p-3 rounded-lg bg-red-50 dark:bg-red-950/40 text-[#DC5555] dark:text-[#F07878] text-xs flex items-center gap-2 border border-red-200 dark:border-red-900/40">
+            <div role="alert" className="p-3 rounded-lg bg-red-50 dark:bg-red-950/40 text-[#DC5555] dark:text-[#F07878] text-xs flex items-center gap-2 border border-red-200 dark:border-red-900/40">
               <AlertCircle className="w-4 h-4 shrink-0" />
               <span>{pwError}</span>
             </div>
           )}
 
-          <form onSubmit={handleChangePassword} className="space-y-4">
+          <form method="post" onSubmit={handleChangePassword} className="space-y-4">
+            <p className="text-xs text-[#52665A] dark:text-[#A5AFAB]">Changing your password signs you out on all devices.</p>
             <div>
-              <label className="block text-xs font-semibold text-[#172B21] dark:text-[#F1F5F3] mb-1">
+              <label className="block text-xs font-semibold text-[#172B21] dark:text-[#F1F5F3] mb-1" htmlFor="currentPassword">
                 Current Password *
               </label>
               <div className="relative">
                 <input
                   type={showCurrentPassword ? 'text' : 'password'}
                   required
+                  id="currentPassword" autoComplete="current-password"
                   value={currentPassword}
                   onChange={(e) => setCurrentPassword(e.target.value)}
                   className="w-full pl-3 pr-9 py-2 text-xs rounded-lg border border-[#DFE9E1] dark:border-[#30383A] bg-white dark:bg-[#22292B] text-[#172B21] dark:text-[#F1F5F3] focus:outline-none focus:border-[#15966A] dark:focus:border-[#35B982] focus:ring-1 focus:ring-[#15966A] dark:focus:ring-[#35B982]"
@@ -245,7 +250,7 @@ export const ProfilePage = () => {
                   type="button"
                   onClick={() => setShowCurrentPassword(!showCurrentPassword)}
                   aria-label={showCurrentPassword ? 'Hide current password' : 'Show current password'}
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#84948A] dark:text-[#858F8C] hover:text-[#172B21] dark:hover:text-[#F1F5F3] transition p-0.5 focus:outline-none"
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#84948A] dark:text-[#858F8C] hover:text-[#172B21] dark:hover:text-[#F1F5F3] transition p-0.5 focus-visible:ring-2 focus-visible:ring-emerald-500"
                 >
                   {showCurrentPassword ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
                 </button>
@@ -253,13 +258,14 @@ export const ProfilePage = () => {
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-[#172B21] dark:text-[#F1F5F3] mb-1">
-                New Password * (Min. 6 chars)
+              <label className="block text-xs font-semibold text-[#172B21] dark:text-[#F1F5F3] mb-1" htmlFor="newPassword">
+                New Password * (Min. 15 chars)
               </label>
               <div className="relative">
                 <input
                   type={showNewPassword ? 'text' : 'password'}
                   required
+                  id="newPassword" autoComplete="new-password" minLength={15} maxLength={256}
                   value={newPassword}
                   onChange={(e) => setNewPassword(e.target.value)}
                   className="w-full pl-3 pr-9 py-2 text-xs rounded-lg border border-[#DFE9E1] dark:border-[#30383A] bg-white dark:bg-[#22292B] text-[#172B21] dark:text-[#F1F5F3] focus:outline-none focus:border-[#15966A] dark:focus:border-[#35B982] focus:ring-1 focus:ring-[#15966A] dark:focus:ring-[#35B982]"
@@ -268,7 +274,7 @@ export const ProfilePage = () => {
                   type="button"
                   onClick={() => setShowNewPassword(!showNewPassword)}
                   aria-label={showNewPassword ? 'Hide new password' : 'Show new password'}
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#84948A] dark:text-[#858F8C] hover:text-[#172B21] dark:hover:text-[#F1F5F3] transition p-0.5 focus:outline-none"
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#84948A] dark:text-[#858F8C] hover:text-[#172B21] dark:hover:text-[#F1F5F3] transition p-0.5 focus-visible:ring-2 focus-visible:ring-emerald-500"
                 >
                   {showNewPassword ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
                 </button>
@@ -276,13 +282,14 @@ export const ProfilePage = () => {
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-[#172B21] dark:text-[#F1F5F3] mb-1">
+              <label className="block text-xs font-semibold text-[#172B21] dark:text-[#F1F5F3] mb-1" htmlFor="confirmPassword">
                 Confirm New Password *
               </label>
               <div className="relative">
                 <input
                   type={showConfirmPassword ? 'text' : 'password'}
                   required
+                  id="confirmPassword" autoComplete="new-password" minLength={15} maxLength={256}
                   value={confirmPassword}
                   onChange={(e) => setConfirmPassword(e.target.value)}
                   className="w-full pl-3 pr-9 py-2 text-xs rounded-lg border border-[#DFE9E1] dark:border-[#30383A] bg-white dark:bg-[#22292B] text-[#172B21] dark:text-[#F1F5F3] focus:outline-none focus:border-[#15966A] dark:focus:border-[#35B982] focus:ring-1 focus:ring-[#15966A] dark:focus:ring-[#35B982]"
@@ -291,7 +298,7 @@ export const ProfilePage = () => {
                   type="button"
                   onClick={() => setShowConfirmPassword(!showConfirmPassword)}
                   aria-label={showConfirmPassword ? 'Hide confirm password' : 'Show confirm password'}
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#84948A] dark:text-[#858F8C] hover:text-[#172B21] dark:hover:text-[#F1F5F3] transition p-0.5 focus:outline-none"
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#84948A] dark:text-[#858F8C] hover:text-[#172B21] dark:hover:text-[#F1F5F3] transition p-0.5 focus-visible:ring-2 focus-visible:ring-emerald-500"
                 >
                   {showConfirmPassword ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
                 </button>
@@ -311,6 +318,7 @@ export const ProfilePage = () => {
           </form>
         </div>
       </div>
+      <AccountData />
     </div>
   );
 };

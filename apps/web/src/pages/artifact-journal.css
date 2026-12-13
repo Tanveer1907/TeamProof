@@ -1,0 +1,85 @@
+.at-page .journal-toggle {
+  display: inline-flex;
+  gap: .25rem;
+  flex-wrap: wrap;
+  border-radius: .75rem;
+  padding: .25rem;
+  margin-bottom: 1rem;
+  background: var(--color-surface-tertiary);
+}
+.at-page .journal-toggle button {
+  color: var(--at-soft);
+  background: transparent;
+  min-height: 2.5rem;
+}
+.at-page .journal-toggle button[aria-pressed="true"] {
+  color: var(--at-green);
+  background: var(--color-surface);
+  box-shadow: 0 1px 4px #0c27151a;
+}
+.artifact-journal .at-banner button { background: #e3f6ea; color: #134e38; }
+.artifact-journal .journal-columns {
+  display: grid;
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
+  gap: 1.1rem;
+  margin-top: 1.1rem;
+  align-items: start;
+}
+.artifact-journal h2[tabindex]:focus-visible, .artifact-journal summary:focus-visible {
+  outline: 3px solid var(--color-accent-gold);
+  outline-offset: 3px;
+}
+.artifact-journal h2[tabindex] { scroll-margin-top: 1rem; }
+.artifact-journal nav { border-top: 1px solid var(--color-border); padding-top: .9rem; margin-top: 1rem; }
+.artifact-journal .at-card h3 { font-size: 1rem; }
+.artifact-journal .journal-citation {
+  background: var(--color-surface-secondary);
+  border-left: 3px solid var(--at-green);
+  padding: .85rem 1rem;
+  margin-block: .95rem;
+  border-radius: .5rem;
+  font-size: .85rem;
+}
+.artifact-journal .journal-citation strong { color: var(--at-green); }
+.artifact-journal dt { font-size: .85rem; font-weight: 650; margin-top: .8rem; }
+.artifact-journal dd { white-space: pre-wrap; margin-top: .2rem; }
+.artifact-journal details { margin-top: .9rem; font-size: .86rem; color: var(--at-soft); }
+.artifact-journal summary { color: var(--at-green); font-weight: 620; cursor: pointer; padding-block: .35rem; }
+.artifact-journal .journal-question {
+  margin-top: 1rem;
+  border-top: 1px solid var(--color-border);
+  padding-top: .55rem;
+}
+.artifact-journal .journal-question button {
+  background: var(--color-surface-tertiary);
+  margin-top: .75rem;
+}
+.artifact-journal .journal-question button[aria-disabled="true"] { cursor: progress; }
+.artifact-journal .journal-draft {
+  padding: 1rem;
+  background: var(--color-surface-secondary);
+  border-radius: .65rem;
+  margin-top: .9rem;
+}
+.artifact-journal .journal-draft strong { color: var(--at-green); }
+.artifact-journal .journal-draft p:first-of-type { color: var(--at-ink); font-size: 1rem; font-weight: 560; }
+.artifact-journal .journal-draft figure { margin-block: .85rem; }
+.artifact-journal .journal-draft figcaption { font-size: .8rem; font-weight: 620; }
+.artifact-journal .journal-draft blockquote {
+  white-space: pre-wrap;
+  padding-left: .8rem;
+  border-left: 2px solid var(--at-green);
+  margin-top: .4rem;
+}
+.artifact-journal form { margin-top: 1rem; }
+.artifact-journal form .at-help { font-size: .8rem; margin-top: -.4rem; }
+.artifact-journal :is(textarea, input)::placeholder { color: var(--at-soft); }
+.artifact-journal .journal-intro { display: flex; flex-wrap: wrap; align-items: baseline; gap: .3rem .65rem; margin-block: .95rem; color: var(--at-soft); font-size: .86rem; }
+.artifact-journal .journal-intro strong { color: var(--at-ink); }
+.artifact-journal .journal-history :is(dd, details) { max-width: 76ch; }
+.artifact-journal .journal-skip { display: inline-flex; align-items: center; min-height: 2.6rem; font-size: .85rem; }
+.artifact-journal .journal-skip + .journal-columns { margin-top: .3rem; }
+@media (max-width: 780px) {
+  .artifact-journal .journal-columns { grid-template-columns: minmax(0, 1fr); }
+  .at-page .journal-toggle button { padding-inline: .75rem; }
+}

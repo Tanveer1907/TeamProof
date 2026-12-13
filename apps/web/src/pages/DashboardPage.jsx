@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { NavLink } from 'react-router-dom';
+import { NavLink, useLocation, useNavigate } from 'react-router-dom';
 import {
   Plus,
   ArrowUpRight,
@@ -18,7 +18,44 @@ import {
 import { api } from '../services/api';
 import { useAuth } from '../context/AuthContext';
 
+import { useProjectCreation } from './useProjectCreation.js';
+import { useProjectSelection } from './useProjectSelection.js';
+import { ReportButton } from './ReportButton.jsx';
+import { PassportMark } from '../components/PassportMark.jsx';
+import './dashboard.css';
+
+function WorkspaceDialog({ label, dismiss, children }) {
+  const ref = React.useRef(null);
+  useEffect(() => {
+    const dialog = ref.current;
+    dialog.showModal();
+    return () => dialog.close();
+  }, []);
+  return <dialog className="tp-work-dialog" ref={ref} onCancel={dismiss} aria-label={label}>{children}</dialog>;
+}
+
+function TaskFilters({ tasks, value, change }) {
+  const counts = new Map();
+  for (const task of tasks) counts.set(task.status, (counts.get(task.status) || 0) + 1);
+  return (
+    <div className="tp-task-tabs" role="group" aria-label="Filter the displayed tasks">
+      <button aria-pressed={!value} onClick={() => change('')}>All {tasks.length}</button>
+      {[...counts].map(([status, count]) => (
+        <button key={status} aria-pressed={value === status} onClick={() => change(status)}>
+          <span data-status={status}/>{status} {count}
+        </button>
+      ))}
+    </div>
+  );
+}
+
 export const DashboardPage = () => {
+  const creation = useProjectCreation();
+  const [choice, selectProject] = useProjectSelection();
+  const [filter, setFilter] = useState('');
+  const [error, setError] = useState(false);
+  const location = useLocation();
+  const navigate = useNavigate();
   const { user } = useAuth();
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -41,13 +78,23 @@ export const DashboardPage = () => {
   const [memberSuccess, setMemberSuccess] = useState('');
   const [memberLoading, setMemberLoading] = useState(false);
 
+  useEffect(() => {
+    if (!location.state?.createProject) return;
+    setIsCreateProjectOpen(true);
+    navigate('/dashboard', { replace: true, state: null });
+  }, [location.state, navigate]);
+
   const fetchDashboard = async () => {
     try {
+      setError(false);
       setLoading(true);
-      const res = await api.get('/dashboard/overview');
+      const res = await api.get('/dashboard/overview', {
+        params: choice ? { projectId: choice } : {},
+      });
       setData(res.data);
     } catch (err) {
-      console.error('Error fetching dashboard:', err);
+      setData(null);
+      setError(true);
     } finally {
       setLoading(false);
     }
@@ -55,7 +102,7 @@ export const DashboardPage = () => {
 
   useEffect(() => {
     fetchDashboard();
-  }, []);
+  }, [choice]);
 
   const handleCreateProject = async (e) => {
     e.preventDefault();
@@ -63,16 +110,18 @@ export const DashboardPage = () => {
     setProjLoading(true);
 
     try {
-      await api.post('/projects', {
+      const body = {
         title: projTitle.trim(),
         description: projDesc.trim(),
         category: projCategory.trim(),
-      });
+      };
+      const created = await api.post('/projects', body, { headers: creation.headers(body), timeout: 15000 });
+      creation.committed();
       setIsCreateProjectOpen(false);
       setProjTitle('');
       setProjDesc('');
-      await fetchDashboard();
-      window.location.reload(); // Refresh layout context & sidebar
+      selectProject(created.data.project._id);
+      navigate('/workspace');
     } catch (err) {
       setProjError(err.response?.data?.error || err.message || 'Failed to create project');
     } finally {
@@ -109,6 +158,14 @@ export const DashboardPage = () => {
     }
   };
 
+  if (error) return (
+    <div className="p-6 text-center" role="alert">
+      <p>We couldn’t load the project overview.</p>
+      <NavLink to="/workspace" className="underline mr-4">Select a project</NavLink>
+      <button className="font-semibold mt-3 underline" onClick={fetchDashboard}>Try again</button>
+    </div>
+  );
+
   if (loading) {
     return (
       <div className="space-y-6 animate-pulse">
@@ -126,8 +183,12 @@ export const DashboardPage = () => {
   const { project, nextMilestone, awaitingReviewCount, members, upcomingTasks, recentActivity, hasProjects } = data || {};
   const hasActiveProject = Boolean(project && project._id && hasProjects !== false);
 
+  const canInvite = hasActiveProject && data.currentMemberRole === 'owner';
+  const hour = new Date().getHours();
+  const activeFilter = upcomingTasks?.some(task => task.status === filter) ? filter : '';
+  const tasks = (upcomingTasks ?? []).filter(task => !activeFilter || task.status === activeFilter);
   return (
-    <div className="space-y-8 font-sans">
+    <div className="tp-overview space-y-6 font-sans">
       {/* Onboarding Callout if user has no project yet */}
       {!hasActiveProject && (
         <div className="p-6 bg-emerald-50 dark:bg-[#133827]/60 border-2 border-dashed border-[#15966A] dark:border-[#35B982] rounded-2xl flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 shadow-sm animate-in fade-in">
@@ -137,10 +198,10 @@ export const DashboardPage = () => {
             </div>
             <div>
               <h2 className="text-base font-bold text-[#172B21] dark:text-[#F1F5F3]">
-                Step 1: Create your Team Project
+                Create your team project
               </h2>
               <p className="text-xs text-[#52665A] dark:text-[#858F8C] mt-1 max-w-xl">
-                You are currently in an unassigned workspace. Create your team project to start planning milestones, adding tasks, inviting teammates, and tracking GitHub commits.
+                Start with a project description, then add teammates and plan your first milestone.
               </p>
             </div>
           </div>
@@ -154,11 +215,10 @@ export const DashboardPage = () => {
         </div>
       )}
 
-      {/* Top Welcome Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+      <div className="tp-welcome flex items-center justify-between flex-wrap gap-4">
         <div>
           <h1 className="text-2xl font-bold text-[#172B21] dark:text-[#F1F5F3] tracking-tight">
-            Good morning, {user?.name?.split(' ')[0] || 'Contributor'}
+            Good {hour < 12 ? 'morning' : hour < 18 ? 'afternoon' : 'evening'}, {user?.name?.split(' ')[0] || 'Contributor'}
           </h1>
           <p className="text-sm text-[#52665A] dark:text-[#858F8C] mt-0.5">
             Here's what's happening in <span className="font-semibold text-[#172B21] dark:text-[#F1F5F3]">{project?.title || 'your workspace'}</span>.
@@ -167,7 +227,8 @@ export const DashboardPage = () => {
 
         {/* Action Buttons Row */}
         <div className="flex items-center flex-wrap gap-2.5">
-          {/* Always visible Create Project button */}
+          {hasActiveProject && <ReportButton input={{ kind: 'progress', projectId: project._id }} />}
+          {hasActiveProject && (
           <button
             onClick={() => setIsCreateProjectOpen(true)}
             className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#15966A] hover:bg-[#117A55] dark:bg-[#35B982] dark:hover:bg-[#4AC993] text-white text-xs font-bold shadow-sm transition cursor-pointer"
@@ -176,18 +237,18 @@ export const DashboardPage = () => {
             <span>Create New Project</span>
           </button>
 
-          {/* Invite teammate button (visible if project exists) */}
-          {hasActiveProject && (
+          )}
+          {canInvite && (
             <button
               onClick={() => setIsAddMemberOpen(true)}
               className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl border border-[#DFE9E1] dark:border-[#30383A] bg-white dark:bg-[#1B2022] text-[#172B21] dark:text-[#F1F5F3] text-xs font-semibold hover:bg-gray-50 dark:hover:bg-[#22292B] transition cursor-pointer"
             >
               <UserPlus className="w-3.5 h-3.5 text-[#15966A] dark:text-[#35B982]" />
-              <span>Invite Teammate</span>
+              <span>Add teammate</span>
             </button>
           )}
 
-          {/* Add contribution button */}
+          {hasActiveProject && (
           <NavLink
             to="/evidence/new"
             className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl border border-[#15966A] dark:border-[#35B982] text-[#15966A] dark:text-[#35B982] hover:bg-[#EAF6EE] dark:hover:bg-[#133827] text-xs font-semibold transition"
@@ -195,13 +256,15 @@ export const DashboardPage = () => {
             <Plus className="w-4 h-4" />
             <span>Add contribution</span>
           </NavLink>
+          )}
         </div>
       </div>
 
-      {/* 3 Metric Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-5">
+      {hasActiveProject && <>
+      <div className="tp-metrics grid grid-cols-1 sm:grid-cols-3 gap-4">
         {/* Next Milestone Card */}
         <div className="bg-white dark:bg-[#1B2022] rounded-xl p-5 border border-[#DFE9E1] dark:border-[#30383A] shadow-sm flex flex-col justify-between transition-colors">
+          <PassportMark />
           <div className="flex items-center justify-between">
             <span className="text-xs font-semibold uppercase tracking-wider text-[#52665A] dark:text-[#858F8C]">Next milestone</span>
             <Calendar className="w-4 h-4 text-[#15966A] dark:text-[#35B982]" />
@@ -229,7 +292,7 @@ export const DashboardPage = () => {
           </div>
           <div className="mt-3">
             <div className="text-2xl font-bold text-[#172B21] dark:text-[#F1F5F3]">
-              {awaitingReviewCount ?? 0} <span className="text-sm font-normal text-[#52665A] dark:text-[#858F8C]">submissions</span>
+              {awaitingReviewCount ?? 0} <span className="text-sm font-normal text-[#52665A] dark:text-[#858F8C]">{awaitingReviewCount === 1 ? 'submission' : 'submissions'}</span>
             </div>
             <NavLink
               to="/evidence?filter=needs_review"
@@ -248,10 +311,10 @@ export const DashboardPage = () => {
               {hasActiveProject ? 'Project Team' : 'Team Members'}
             </span>
             <div className="flex items-center gap-1">
-              {hasActiveProject && (
+              {canInvite && (
                 <button
                   onClick={() => setIsAddMemberOpen(true)}
-                  title="Invite teammate"
+                  title="Add teammate"
                   className="p-1 text-[#15966A] dark:text-[#35B982] hover:bg-[#EAF6EE] dark:hover:bg-[#22292B] rounded transition"
                 >
                   <UserPlus className="w-4 h-4" />
@@ -262,12 +325,12 @@ export const DashboardPage = () => {
           </div>
           <div className="mt-3">
             <div className="text-base font-bold text-[#172B21] dark:text-[#F1F5F3]">
-              {members?.length || 0} members
+              {members?.length || 0} {members?.length === 1 ? 'member' : 'members'}
             </div>
             <div className="mt-2">
               {members && members.length > 0 ? (
                 <div className="flex items-center gap-1.5 flex-wrap">
-                  {members.map((m) => (
+                  {members.filter(Boolean).slice(0, 6).map((m) => (
                     <div
                       key={m._id}
                       title={`${m.name} (${m.email}) - ${m.role}`}
@@ -284,7 +347,7 @@ export const DashboardPage = () => {
                     onClick={() => (hasActiveProject ? setIsAddMemberOpen(true) : setIsCreateProjectOpen(true))}
                     className="text-xs font-semibold text-[#15966A] dark:text-[#35B982] hover:underline"
                   >
-                    {hasActiveProject ? '+ Invite now' : '+ Create project first'}
+                    {hasActiveProject ? '+ Add teammate' : '+ Create project first'}
                   </button>
                 </div>
               )}
@@ -294,11 +357,11 @@ export const DashboardPage = () => {
       </div>
 
       {/* Main Grid: Upcoming Tasks & Recent Activity */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+      <div className="tp-boards grid grid-cols-1 lg:grid-cols-3 gap-5">
         {/* Upcoming Tasks Table (2 columns wide) */}
         <div className="lg:col-span-2 bg-white dark:bg-[#1B2022] rounded-xl border border-[#DFE9E1] dark:border-[#30383A] shadow-sm overflow-hidden transition-colors">
           <div className="px-6 py-4 border-b border-[#DFE9E1] dark:border-[#30383A] flex items-center justify-between">
-            <h2 className="text-sm font-bold text-[#172B21] dark:text-[#F1F5F3] uppercase tracking-wider">Upcoming tasks</h2>
+            <h2 className="text-sm font-bold text-[#172B21] dark:text-[#F1F5F3] uppercase tracking-wider">Tasks by due date</h2>
             <NavLink
               to="/tasks"
               className="text-xs font-semibold text-[#15966A] dark:text-[#35B982] hover:text-[#117A55] dark:hover:text-[#4AC993] inline-flex items-center gap-1"
@@ -307,6 +370,7 @@ export const DashboardPage = () => {
               <ArrowUpRight className="w-3.5 h-3.5" />
             </NavLink>
           </div>
+          {!!upcomingTasks?.length && <TaskFilters tasks={upcomingTasks} value={activeFilter} change={setFilter} />}
           <div className="divide-y divide-[#DFE9E1] dark:divide-[#30383A] overflow-x-auto">
             <table className="w-full text-left text-xs">
               <thead className="bg-[#F2F8F4] dark:bg-[#22292B] text-[#52665A] dark:text-[#858F8C] font-semibold uppercase tracking-wider text-[11px]">
@@ -317,8 +381,8 @@ export const DashboardPage = () => {
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#DFE9E1] dark:divide-[#30383A]">
-                {upcomingTasks && upcomingTasks.length > 0 ? (
-                  upcomingTasks.map((t) => {
+                {tasks.length > 0 ? (
+                  tasks.map((t) => {
                     const statusColor =
                       t.status === 'Verified'
                         ? 'bg-[#EAF6EE] dark:bg-[#133827] text-[#15966A] dark:text-[#35B982]'
@@ -380,7 +444,7 @@ export const DashboardPage = () => {
                   </div>
                   <div className="flex-1 min-w-0">
                     <p className="text-xs text-[#172B21] dark:text-[#F1F5F3] leading-snug">
-                      <span className="font-semibold">{a.user?.name}</span> {a.description.replace(a.user?.name, '')}
+                      <span className="font-semibold block mb-1">{a.user?.name}</span> {a.description}
                     </p>
                     <div className="text-[11px] text-[#84948A] dark:text-[#858F8C] mt-1 flex items-center gap-1">
                       <span>{new Date(a.createdAt).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}</span>
@@ -404,9 +468,10 @@ export const DashboardPage = () => {
         </div>
       </div>
 
+      </>}
       {/* CREATE PROJECT MODAL */}
       {isCreateProjectOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4 text-left animate-in fade-in">
+        <WorkspaceDialog label="Create Team Project" dismiss={() => setIsCreateProjectOpen(false)}>
           <div className="bg-white dark:bg-[#1B2022] rounded-2xl max-w-lg w-full p-6 sm:p-8 shadow-2xl border border-[#DFE9E1] dark:border-[#30383A] space-y-5">
             <div className="flex items-center justify-between pb-3 border-b border-[#DFE9E1] dark:border-[#30383A]">
               <div className="flex items-center gap-2.5">
@@ -419,7 +484,7 @@ export const DashboardPage = () => {
                 </div>
               </div>
               <button
-                onClick={() => setIsCreateProjectOpen(false)}
+                aria-label="Close dialog" onClick={() => setIsCreateProjectOpen(false)}
                 className="text-[#84948A] hover:text-[#172B21] dark:hover:text-[#F1F5F3] p-1.5 rounded-lg hover:bg-gray-100 dark:hover:bg-[#111416]"
               >
                 <X className="w-5 h-5" />
@@ -435,13 +500,14 @@ export const DashboardPage = () => {
 
             <form onSubmit={handleCreateProject} className="space-y-4">
               <div>
-                <label className="block text-xs font-bold text-[#172B21] dark:text-[#F1F5F3] uppercase tracking-wider mb-1.5">
+                <label htmlFor="dashboard-projTitle" className="block text-xs font-bold text-[#172B21] dark:text-[#F1F5F3] uppercase tracking-wider mb-1.5">
                   Project Title *
                 </label>
                 <input
                   type="text"
                   required
                   placeholder="e.g. CampusConnect or Smart Attendance"
+                  id="dashboard-projTitle"
                   value={projTitle}
                   onChange={(e) => setProjTitle(e.target.value)}
                   className="w-full px-3.5 py-2.5 text-xs rounded-xl border border-[#DFE9E1] dark:border-[#30383A] bg-white dark:bg-[#111416] text-[#172B21] dark:text-[#F1F5F3] focus:outline-none focus:border-[#15966A] dark:focus:border-[#35B982]"
@@ -449,13 +515,14 @@ export const DashboardPage = () => {
               </div>
 
               <div>
-                <label className="block text-xs font-bold text-[#172B21] dark:text-[#F1F5F3] uppercase tracking-wider mb-1.5">
+                <label htmlFor="dashboard-projDesc" className="block text-xs font-bold text-[#172B21] dark:text-[#F1F5F3] uppercase tracking-wider mb-1.5">
                   Project Scope & Description *
                 </label>
                 <textarea
                   required
                   rows={3}
                   placeholder="Outline the problem statement and technical architecture of this project..."
+                  id="dashboard-projDesc"
                   value={projDesc}
                   onChange={(e) => setProjDesc(e.target.value)}
                   className="w-full px-3.5 py-2.5 text-xs rounded-xl border border-[#DFE9E1] dark:border-[#30383A] bg-white dark:bg-[#111416] text-[#172B21] dark:text-[#F1F5F3] focus:outline-none focus:border-[#15966A] dark:focus:border-[#35B982]"
@@ -463,12 +530,13 @@ export const DashboardPage = () => {
               </div>
 
               <div>
-                <label className="block text-xs font-bold text-[#172B21] dark:text-[#F1F5F3] uppercase tracking-wider mb-1.5">
+                <label htmlFor="dashboard-projCategory" className="block text-xs font-bold text-[#172B21] dark:text-[#F1F5F3] uppercase tracking-wider mb-1.5">
                   Course / Academic Category
                 </label>
                 <input
                   type="text"
                   placeholder="e.g. Back End Engineering-II (BEE)"
+                  id="dashboard-projCategory"
                   value={projCategory}
                   onChange={(e) => setProjCategory(e.target.value)}
                   className="w-full px-3.5 py-2.5 text-xs rounded-xl border border-[#DFE9E1] dark:border-[#30383A] bg-white dark:bg-[#111416] text-[#172B21] dark:text-[#F1F5F3] focus:outline-none focus:border-[#15966A] dark:focus:border-[#35B982]"
@@ -493,12 +561,12 @@ export const DashboardPage = () => {
               </div>
             </form>
           </div>
-        </div>
+        </WorkspaceDialog>
       )}
 
       {/* INVITE / ADD TEAM MEMBER MODAL */}
       {isAddMemberOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4 text-left animate-in fade-in">
+        <WorkspaceDialog label="Add teammate" dismiss={() => setIsAddMemberOpen(false)}>
           <div className="bg-white dark:bg-[#1B2022] rounded-2xl max-w-md w-full p-6 sm:p-8 shadow-2xl border border-[#DFE9E1] dark:border-[#30383A] space-y-5">
             <div className="flex items-center justify-between pb-3 border-b border-[#DFE9E1] dark:border-[#30383A]">
               <div className="flex items-center gap-2.5">
@@ -506,12 +574,12 @@ export const DashboardPage = () => {
                   <UserPlus className="w-5 h-5" />
                 </div>
                 <div>
-                  <h3 className="text-base font-bold text-[#172B21] dark:text-[#F1F5F3]">Invite Teammate</h3>
-                  <p className="text-[11px] text-[#52665A] dark:text-[#858F8C]">Add a peer reviewer to {project?.title || 'project'}</p>
+                  <h3 className="text-base font-bold text-[#172B21] dark:text-[#F1F5F3]">Add teammate</h3>
+                  <p className="text-[11px] text-[#52665A] dark:text-[#858F8C]">Grant immediate access to {project?.title || 'project'}</p>
                 </div>
               </div>
               <button
-                onClick={() => setIsAddMemberOpen(false)}
+                aria-label="Close dialog" onClick={() => setIsAddMemberOpen(false)}
                 className="text-[#84948A] hover:text-[#172B21] dark:hover:text-[#F1F5F3] p-1.5 rounded-lg hover:bg-gray-100 dark:hover:bg-[#111416]"
               >
                 <X className="w-5 h-5" />
@@ -534,27 +602,29 @@ export const DashboardPage = () => {
 
             <form onSubmit={handleAddMember} className="space-y-4">
               <div>
-                <label className="block text-xs font-bold text-[#172B21] dark:text-[#F1F5F3] uppercase tracking-wider mb-1.5">
+                <label htmlFor="dashboard-memberEmail" className="block text-xs font-bold text-[#172B21] dark:text-[#F1F5F3] uppercase tracking-wider mb-1.5">
                   Teammate Registered Email *
                 </label>
                 <input
                   type="email"
                   required
-                  placeholder="e.g. nisha@teamproof.edu or teammate@college.edu"
+                  placeholder="teammate@example.invalid"
+                  id="dashboard-memberEmail"
                   value={memberEmail}
                   onChange={(e) => setMemberEmail(e.target.value)}
                   className="w-full px-3.5 py-2.5 text-xs rounded-xl border border-[#DFE9E1] dark:border-[#30383A] bg-white dark:bg-[#111416] text-[#172B21] dark:text-[#F1F5F3] focus:outline-none focus:border-[#15966A] dark:focus:border-[#35B982]"
                 />
                 <p className="text-[11px] text-[#84948A] dark:text-[#858F8C] mt-1.5">
-                  The user must have an active TeamProof account registered with this email.
+                  Check the registered address carefully. Access starts immediately without an email invitation.
                 </p>
               </div>
 
               <div>
-                <label className="block text-xs font-bold text-[#172B21] dark:text-[#F1F5F3] uppercase tracking-wider mb-1.5">
+                <label htmlFor="dashboard-memberRole" className="block text-xs font-bold text-[#172B21] dark:text-[#F1F5F3] uppercase tracking-wider mb-1.5">
                   Team Role
                 </label>
                 <select
+                  id="dashboard-memberRole"
                   value={memberRole}
                   onChange={(e) => setMemberRole(e.target.value)}
                   className="w-full px-3.5 py-2.5 text-xs rounded-xl border border-[#DFE9E1] dark:border-[#30383A] bg-white dark:bg-[#111416] text-[#172B21] dark:text-[#F1F5F3] focus:outline-none focus:border-[#15966A] dark:focus:border-[#35B982]"
@@ -582,13 +652,10 @@ export const DashboardPage = () => {
               </div>
             </form>
           </div>
-        </div>
+        </WorkspaceDialog>
       )}
 
-      {/* Footer System Notice */}
-      <div className="text-center text-xs text-[#84948A] dark:text-[#858F8C] py-2">
-        TeamProof Academic Contribution Assessment System • Verified Evidence Ledger
-      </div>
+      <NavLink to="/passport" className="tp-overview-link">Open your Contribution Passport <ArrowUpRight size={16} /></NavLink>
     </div>
   );
 };

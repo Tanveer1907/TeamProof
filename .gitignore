@@ -35,3 +35,29 @@ backups/
 # OS files
 .DS_Store
 Thumbs.db
+
+# Local-only TeamProof 2.0
+.env*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+*.crt
+*.bundle
+*.bson
+*.archive
+*.dump
+*.tar*
+*.tgz
+*.zip
+*.gz
+*.wt
+mongo-data/
+dump/
+.local/
+coverage/
+*.tsbuildinfo
+**/uploads/**
+!apps/api/uploads/.gitkeep
+**/test-uploads/

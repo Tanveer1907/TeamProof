@@ -1,3 +1,5 @@
+import { persistAttachment } from '../services/attachment.js';
+import { Membership } from '../models/Membership.js';
 import { Evidence } from '../models/Evidence.js';
 import { EvidenceReview } from '../models/EvidenceReview.js';
 import { Task } from '../models/Task.js';
@@ -10,6 +12,9 @@ export async function listEvidence(req, res) {
     const { projectId } = req.params;
     const { filter, search } = req.query;
 
+    if (search !== undefined && (typeof search !== 'string' || search.length > 120)) {
+      return res.status(400).json({ error: 'Invalid search' });
+    }
     const query = { project: projectId };
     if (filter === 'my') {
       query.contributor = req.user._id;
@@ -18,16 +23,17 @@ export async function listEvidence(req, res) {
     }
 
     if (search && typeof search === 'string') {
+      const literal = search.replace(/[.*+?^\x24{}()|[\]\\]/g, '\\$&');
       query.$or = [
-        { title: { $regex: search, $options: 'i' } },
-        { description: { $regex: search, $options: 'i' } },
-        { evidenceIdStr: { $regex: search, $options: 'i' } },
+        { title: { $regex: literal, $options: 'i' } },
+        { description: { $regex: literal, $options: 'i' } },
+        { evidenceIdStr: { $regex: literal, $options: 'i' } },
       ];
     }
 
     const evidenceList = await Evidence.find(query)
       .populate('contributor', 'name email avatar role')
-      .populate('task', 'taskIdStr title status')
+      .populate({ path: 'task', select: 'taskIdStr title status', match: { project: req.params.projectId } })
       .populate('requestedReviewer', 'name email avatar')
       .sort({ submittedAt: -1 });
 
@@ -42,7 +48,7 @@ export async function createEvidence(req, res) {
     const { projectId } = req.params;
     const parse = createEvidenceSchema.safeParse(req.body);
     if (!parse.success) {
-      res.status(400).json({ error: parse.error.errors[0].message });
+      res.status(400).json({ error: parse.error.issues[0].message });
       return;
     }
 
@@ -60,9 +66,18 @@ export async function createEvidence(req, res) {
 
     const { taskId, title, description, category, externalUrl, requestedReviewerId } = parse.data;
 
+    if (taskId && (!/^[a-f0-9]{24}$/i.test(taskId)
+      || !(await Task.exists({ project: projectId, _id: taskId })))) {
+      return res.status(400).json({ error: 'Invalid project task' });
+    }
+    if (requestedReviewerId && (!/^[a-f0-9]{24}$/i.test(requestedReviewerId)
+      || !(await Membership.exists({ project: projectId, user: requestedReviewerId, status: 'active' })))) {
+      return res.status(400).json({ error: 'Invalid project reviewer' });
+    }
+
     let fileUrl = undefined;
     if (req.file) {
-      fileUrl = `/uploads/${req.file.filename}`;
+      fileUrl = await persistAttachment(req.file);
     }
 
     const evidence = await Evidence.create({
@@ -81,7 +96,7 @@ export async function createEvidence(req, res) {
     });
 
     if (taskId) {
-      await Task.findByIdAndUpdate(taskId, { status: 'In Review' });
+      await Task.findOneAndUpdate({ _id: taskId, project: projectId }, { status: 'In Review' });
     }
 
     await Activity.create({
@@ -108,12 +123,13 @@ export async function createEvidence(req, res) {
 
     const populated = await Evidence.findById(evidence._id)
       .populate('contributor', 'name email avatar role')
-      .populate('task', 'taskIdStr title status')
+      .populate({ path: 'task', select: 'taskIdStr title status', match: { project: req.params.projectId } })
       .populate('requestedReviewer', 'name email avatar');
 
     res.status(201).json({ evidence: populated });
   } catch (err) {
-    console.error('createEvidence error:', err);
+    if (err.status === 400) return res.status(400).json({ error: 'Use a valid PNG, JPEG or static PDF.' });
+    console.error('createEvidence error:');
     res.status(500).json({ error: 'Failed to submit evidence' });
   }
 }
@@ -121,9 +137,9 @@ export async function createEvidence(req, res) {
 export async function getEvidence(req, res) {
   try {
     const { evidenceId } = req.params;
-    const evidence = await Evidence.findById(evidenceId)
+    const evidence = await Evidence.findOne({ _id: evidenceId, project: req.params.projectId })
       .populate('contributor', 'name email avatar role')
-      .populate('task', 'taskIdStr title status description')
+      .populate({ path: 'task', select: 'taskIdStr title status description', match: { project: req.params.projectId } })
       .populate('requestedReviewer', 'name email avatar');
 
     if (!evidence) {
@@ -146,11 +162,11 @@ export async function reviewEvidence(req, res) {
     const { evidenceId, projectId } = req.params;
     const parse = createReviewSchema.safeParse(req.body);
     if (!parse.success) {
-      res.status(400).json({ error: parse.error.errors[0].message });
+      res.status(400).json({ error: parse.error.issues[0].message });
       return;
     }
 
-    const evidence = await Evidence.findById(evidenceId);
+    const evidence = await Evidence.findOne({ _id: evidenceId, project: req.params.projectId });
     if (!evidence) {
       res.status(404).json({ error: 'Evidence record not found' });
       return;
@@ -162,7 +178,18 @@ export async function reviewEvidence(req, res) {
       return;
     }
 
-    const { decision, comment } = parse.data;
+    const { decision, comment, workspaceUpdatedAt } = parse.data;
+    // A faculty screen submits the precise evidence version it displayed.
+    // The member-command guard serializes this check and the status change.
+    if (workspaceUpdatedAt !== undefined) {
+      const role = req.projectMembership.role;
+      if (role !== 'owner' && !(role === 'faculty_reviewer' && req.user.role === 'faculty')) {
+        return res.status(403).json({ error: 'Project review access denied' });
+      }
+      if (evidence.updatedAt?.toISOString() !== workspaceUpdatedAt) {
+        return res.status(409).json({ error: 'Evidence changed. Review the latest version.' });
+      }
+    }
 
     const review = await EvidenceReview.create({
       evidence: evidence._id,
@@ -172,13 +199,16 @@ export async function reviewEvidence(req, res) {
     });
 
     evidence.status = decision;
-    await evidence.save();
+    // A new review can keep the same status. Advance the revision even for a
+    // repeated decision or two accepted comments within one clock tick.
+    evidence.updatedAt = new Date(Math.max(Date.now(), (evidence.updatedAt?.getTime() ?? 0) + 1));
+    await evidence.save({ timestamps: false });
 
     // If verified and has linked task, update task to Verified
     if (decision === 'Verified' && evidence.task) {
-      await Task.findByIdAndUpdate(evidence.task, { status: 'Verified' });
+      await Task.findOneAndUpdate({ _id: evidence.task, project: projectId }, { status: 'Verified' });
     } else if (decision === 'Needs Changes' && evidence.task) {
-      await Task.findByIdAndUpdate(evidence.task, { status: 'In Progress' });
+      await Task.findOneAndUpdate({ _id: evidence.task, project: projectId }, { status: 'In Progress' });
     }
 
     await Activity.create({
@@ -210,7 +240,7 @@ export async function reviewEvidence(req, res) {
       evidenceStatus: evidence.status,
     });
   } catch (err) {
-    console.error('reviewEvidence error:', err);
+    console.error('reviewEvidence error:');
     res.status(500).json({ error: 'Failed to record review' });
   }
 }
@@ -224,7 +254,7 @@ export async function getPendingReviews(req, res) {
       contributor: { $ne: req.user._id },
     })
       .populate('contributor', 'name email avatar role')
-      .populate('task', 'taskIdStr title')
+      .populate({ path: 'task', select: 'taskIdStr title', match: { project: req.params.projectId } })
       .sort({ submittedAt: -1 });
 
     res.json({ pending });

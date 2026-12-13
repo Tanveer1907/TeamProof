@@ -1,0 +1,30 @@
+.at-page .share-panel, .at-page .share-check { margin-bottom: 1rem; }
+.at-page .share-panel h2 { margin: 0; }
+.at-page .share-panel dl {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: .85rem;
+  margin-block: .9rem;
+  padding: 1rem;
+  border-radius: .7rem;
+  background: var(--color-surface-secondary);
+}
+.at-page .share-panel dt { font-size: .8rem; color: var(--at-soft); }
+.at-page .share-panel dd { font-weight: 620; margin-top: .2rem; }
+.at-page .share-request {
+  display: flex;
+  align-items: flex-end;
+  gap: .75rem;
+  flex-wrap: wrap;
+}
+.at-page .share-request label { flex: 1 1 15rem; max-width: 25rem; min-width: 0; }
+.at-page .share-request button { align-self: flex-end; }
+.at-page .share-expiry strong { color: var(--at-green); font-size: .88rem; }
+.at-page .share-expiry time { font-size: .84rem; }
+.at-page .share-actions { margin-top: .65rem; }
+.at-page .share-withdraw { color: #9b342c; border: 1px solid var(--color-border-strong); }
+.dark .at-page .share-withdraw { color: #ffb4a9; }
+@media (max-width: 680px) {
+  .at-page .share-panel dl { grid-template-columns: repeat(2, minmax(0, 1fr)); padding: .8rem; }
+  .at-page .share-request :is(label, button) { flex: 1 1 100%; max-width: none; }
+}

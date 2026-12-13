@@ -1,4 +1,6 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { ProjectScope, workspaceQuery } from './ProjectScope.jsx';
 import {
   Plus,
   Filter,
@@ -11,15 +13,15 @@ import {
 import { api } from '../services/api';
 import { useAuth } from '../context/AuthContext';
 
-export const TaskBoardPage = () => {
+export const TaskBoardPage = () => (
+  <ProjectScope>{project => <SelectedProject project={project}/>}</ProjectScope>
+);
+
+function SelectedProject({ project }) {
   const { user } = useAuth();
-  const [tasks, setTasks] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [project, setProject] = useState(null);
-  const [members, setMembers] = useState([]);
   const [modalOpen, setModalOpen] = useState(false);
   const [detailModalOpen, setDetailModalOpen] = useState(false);
-  const [selectedTask, setSelectedTask] = useState(null);
+  const [selectedId, setSelectedId] = useState(null);
   const [filterPriority, setFilterPriority] = useState('all');
   const [searchQuery, setSearchQuery] = useState('');
 
@@ -27,36 +29,31 @@ export const TaskBoardPage = () => {
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
   const [assignee, setAssignee] = useState('');
+  const [milestone, setMilestone] = useState('');
   const [priority, setPriority] = useState('Medium');
   const [dueDate, setDueDate] = useState('');
   const [acceptanceCriteria, setAcceptanceCriteria] = useState('');
   const [formError, setFormError] = useState('');
 
-  const loadData = async () => {
-    try {
-      const projRes = await api.get('/projects');
-      if (projRes.data.projects.length > 0) {
-        const curProject = projRes.data.projects[0];
-        setProject(curProject);
+  const scope = useQuery({
+    ...workspaceQuery, queryKey: ['workspace', user._id, project._id, 'board'],
+    queryFn: async ({ signal }) => {
+      const [work, people, goals] = await Promise.all(['tasks', 'members', 'milestones'].map(url =>
+        api.get('/projects/' + project._id + '/' + url, { signal, timeout: 10000 })));
+      return {
+        tasks: work.data.tasks,
+        members: people.data.members.map(m => m.user).filter(Boolean),
+        milestones: goals.data.milestones,
+      };
+    },
+  });
+  if (scope.isError) return <div className="ws-bar" role="alert">
+    Couldn’t load this project. <button onClick={() => scope.refetch()}>Retry</button>
+  </div>;
+  if (!scope.data) return <p role="status">Loading project…</p>;
+  const { tasks, members, milestones } = scope.data;
 
-        const [tasksRes, membersRes] = await Promise.all([
-          api.get(`/projects/${curProject._id}/tasks`),
-          api.get(`/projects/${curProject._id}/members`),
-        ]);
-        setTasks(tasksRes.data.tasks);
-        setMembers(membersRes.data.members.map((m) => m.user));
-      }
-    } catch (err) {
-      console.error(err);
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  useEffect(() => {
-    loadData();
-  }, []);
-
+  const selectedTask = tasks.find(row => row._id === selectedId);
   const handleCreateTask = async (e) => {
     e.preventDefault();
     setFormError('');
@@ -70,6 +67,7 @@ export const TaskBoardPage = () => {
         title,
         description,
         assignee: assignee || undefined,
+        milestone: milestone || undefined,
         priority,
         dueDate: dueDate || undefined,
         acceptanceCriteria,
@@ -79,10 +77,11 @@ export const TaskBoardPage = () => {
       setTitle('');
       setDescription('');
       setAssignee('');
+      setMilestone('');
       setPriority('Medium');
       setDueDate('');
       setAcceptanceCriteria('');
-      await loadData();
+      await scope.refetch();
     } catch (err) {
       setFormError(err.message || 'Failed to create task');
     }
@@ -91,10 +90,7 @@ export const TaskBoardPage = () => {
   const handleStatusChange = async (taskId, newStatus) => {
     try {
       await api.patch(`/projects/${project._id}/tasks/${taskId}`, { status: newStatus });
-      await loadData();
-      if (selectedTask && selectedTask._id === taskId) {
-        setSelectedTask((prev) => ({ ...prev, status: newStatus }));
-      }
+      await scope.refetch();
     } catch (err) {
       alert(err.message || 'Failed to update task status.');
     }
@@ -122,7 +118,7 @@ export const TaskBoardPage = () => {
   });
 
   return (
-    <div className="space-y-6 font-sans">
+    <div hidden={scope.isFetching} className="space-y-6 font-sans">
       {/* Top Header */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
@@ -159,6 +155,7 @@ export const TaskBoardPage = () => {
           <Search className="w-4 h-4 text-[#84948A] absolute left-3 top-1/2 -translate-y-1/2" />
           <input
             type="text"
+            aria-label="Search tasks by ID or name"
             placeholder="Search tasks by ID or name..."
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
@@ -168,8 +165,8 @@ export const TaskBoardPage = () => {
 
         <div className="flex items-center gap-2">
           <Filter className="w-3.5 h-3.5 text-[#84948A]" />
-          <span className="text-xs text-[#52665A] dark:text-[#858F8C] font-medium">Priority:</span>
-          <select
+          <label htmlFor="priority-filter" className="text-xs text-[#52665A] dark:text-[#858F8C] font-medium">Priority</label>
+          <select id="priority-filter"
             value={filterPriority}
             onChange={(e) => setFilterPriority(e.target.value)}
             className="text-xs rounded-lg border border-[#DFE9E1] dark:border-[#30383A] px-2.5 py-1.5 focus:outline-none focus:border-[#15966A] dark:focus:border-[#35B982] bg-white dark:bg-[#111416] text-[#172B21] dark:text-[#F1F5F3]"
@@ -222,7 +219,7 @@ export const TaskBoardPage = () => {
                       <div
                         key={t._id}
                         onClick={() => {
-                          setSelectedTask(t);
+                          setSelectedId(t._id);
                           setDetailModalOpen(true);
                         }}
                         className="bg-white dark:bg-[#1B2022] p-4 rounded-xl border border-[#DFE9E1] dark:border-[#30383A] shadow-sm hover:border-[#15966A] dark:hover:border-[#35B982] hover:shadow-md cursor-pointer transition flex flex-col justify-between gap-3 group"
@@ -288,8 +285,8 @@ export const TaskBoardPage = () => {
 
             <form onSubmit={handleCreateTask} className="mt-4 space-y-4">
               <div>
-                <label className="block text-xs font-semibold text-[#172B21] dark:text-[#F1F5F3] mb-1">Task Title *</label>
-                <input
+                <label htmlFor="task-title" className="block text-xs font-semibold text-[#172B21] dark:text-[#F1F5F3] mb-1">Task Title *</label>
+                <input id="task-title"
                   type="text"
                   required
                   placeholder="e.g. Implement input validation"
@@ -300,8 +297,8 @@ export const TaskBoardPage = () => {
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-[#172B21] dark:text-[#F1F5F3] mb-1">Description</label>
-                <textarea
+                <label htmlFor="task-description" className="block text-xs font-semibold text-[#172B21] dark:text-[#F1F5F3] mb-1">Description</label>
+                <textarea id="task-description"
                   rows={3}
                   placeholder="Outline the responsibilities and scope of this task..."
                   value={description}
@@ -310,10 +307,16 @@ export const TaskBoardPage = () => {
                 />
               </div>
 
+              <label className="ws-task-label">Milestone
+                <select value={milestone} onChange={e => setMilestone(e.target.value)}>
+                  <option value="">No milestone</option>
+                  {milestones.map(goal => <option value={goal._id} key={goal._id}>{goal.title}</option>)}
+                </select>
+              </label>
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-semibold text-[#172B21] dark:text-[#F1F5F3] mb-1">Assignee</label>
-                  <select
+                  <label htmlFor="task-assignee" className="block text-xs font-semibold text-[#172B21] dark:text-[#F1F5F3] mb-1">Assignee</label>
+                  <select id="task-assignee"
                     value={assignee}
                     onChange={(e) => setAssignee(e.target.value)}
                     className="w-full px-3 py-2 text-xs rounded-lg border border-[#DFE9E1] dark:border-[#30383A] bg-white dark:bg-[#111416] text-[#172B21] dark:text-[#F1F5F3] focus:outline-none focus:border-[#15966A] dark:focus:border-[#35B982]"
@@ -328,8 +331,8 @@ export const TaskBoardPage = () => {
                 </div>
 
                 <div>
-                  <label className="block text-xs font-semibold text-[#172B21] dark:text-[#F1F5F3] mb-1">Priority</label>
-                  <select
+                  <label htmlFor="task-priority" className="block text-xs font-semibold text-[#172B21] dark:text-[#F1F5F3] mb-1">Priority</label>
+                  <select id="task-priority"
                     value={priority}
                     onChange={(e) => setPriority(e.target.value)}
                     className="w-full px-3 py-2 text-xs rounded-lg border border-[#DFE9E1] dark:border-[#30383A] bg-white dark:bg-[#111416] text-[#172B21] dark:text-[#F1F5F3] focus:outline-none focus:border-[#15966A] dark:focus:border-[#35B982]"
@@ -342,8 +345,8 @@ export const TaskBoardPage = () => {
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-[#172B21] dark:text-[#F1F5F3] mb-1">Due Date</label>
-                <input
+                <label htmlFor="task-due" className="block text-xs font-semibold text-[#172B21] dark:text-[#F1F5F3] mb-1">Due Date</label>
+                <input id="task-due"
                   type="date"
                   value={dueDate}
                   onChange={(e) => setDueDate(e.target.value)}
@@ -352,8 +355,8 @@ export const TaskBoardPage = () => {
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-[#172B21] dark:text-[#F1F5F3] mb-1">Acceptance Criteria</label>
-                <input
+                <label htmlFor="task-criteria" className="block text-xs font-semibold text-[#172B21] dark:text-[#F1F5F3] mb-1">Acceptance Criteria</label>
+                <input id="task-criteria"
                   type="text"
                   placeholder="e.g. Unit tests pass, PR reviewed, design matches token spec"
                   value={acceptanceCriteria}
@@ -403,6 +406,7 @@ export const TaskBoardPage = () => {
                 <p className="text-[#52665A] dark:text-[#A5AFAB] mt-1 whitespace-pre-wrap">{selectedTask.description || 'No description provided.'}</p>
               </div>
 
+              {selectedTask.milestone && <p>Milestone · {selectedTask.milestone.title}</p>}
               {selectedTask.acceptanceCriteria && (
                 <div className="p-3 bg-[#F2F8F4] dark:bg-[#22292B] rounded-lg border border-[#DFE9E1] dark:border-[#30383A]">
                   <span className="font-semibold text-[#172B21] dark:text-[#F1F5F3] block mb-1">Acceptance Criteria</span>

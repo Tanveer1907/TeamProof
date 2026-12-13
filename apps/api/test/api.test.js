@@ -1,8 +1,8 @@
+import { testUri, cookieName } from '../src/config/local.js';
+import { randomUUID } from 'node:crypto';
+const loginPassword = randomUUID();
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import request from 'supertest';
-import path from 'path';
-import { fileURLToPath } from 'url';
-import dotenv from 'dotenv';
 import { app } from '../src/server.js';
 import { connectDB, closeDB } from '../src/config/db.js';
 import { User } from '../src/models/User.js';
@@ -13,14 +13,9 @@ import { Evidence } from '../src/models/Evidence.js';
 import { EvidenceReview } from '../src/models/EvidenceReview.js';
 import { Session } from '../src/models/Session.js';
 
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
-dotenv.config({ path: path.resolve(__dirname, '../../../.env') });
-dotenv.config({ path: path.resolve(__dirname, '../.env') });
 
 describe('TeamProof Secure & Isolated Integration Tests', () => {
   // Use isolated test database URI to never alter or touch the main Atlas/demo database
-  const testUri = process.env.MONGODB_TEST_URI || 'mongodb://127.0.0.1:27017/teamproof_test';
 
   let studentCookie;
   let facultyCookie;
@@ -56,7 +51,7 @@ describe('TeamProof Secure & Isolated Integration Tests', () => {
       .send({
         name: 'Test Student',
         email: 'student_test@teamproof.edu',
-        password: 'Password123!',
+        password: loginPassword,
       });
 
     expect(res.status).toBe(201);
@@ -64,7 +59,7 @@ describe('TeamProof Secure & Isolated Integration Tests', () => {
     expect(res.body.user.role).toBe('student'); // Priority 2: public register is strictly student
     expect(res.body.sessionId).toBeUndefined(); // Priority 2: stop returning sessionId in JSON
     expect(res.headers['set-cookie']).toBeDefined(); // HTTP-only cookie check
-    expect(res.headers['set-cookie'][0]).toContain('teamproof_session=');
+    expect(res.headers['set-cookie'][0]).toContain(cookieName + '=');
     expect(res.headers['set-cookie'][0]).toContain('HttpOnly');
 
     studentCookie = res.headers['set-cookie'][0];
@@ -157,7 +152,7 @@ describe('TeamProof Secure & Isolated Integration Tests', () => {
       .send({
         name: 'Peer Student',
         email: 'peer_student@teamproof.edu',
-        password: 'Password123!',
+        password: loginPassword,
       });
     const peerCookie = regRes.headers['set-cookie'][0];
     const peerUser = regRes.body.user;
@@ -184,7 +179,7 @@ describe('TeamProof Secure & Isolated Integration Tests', () => {
     const facDoc = await User.create({
       name: 'Dr. Test Reviewer',
       email: 'dr_reviewer@teamproof.edu',
-      passwordHash: 'dummyHash',
+      passwordHash: randomUUID(),
       role: 'faculty',
     });
 
@@ -205,7 +200,7 @@ describe('TeamProof Secure & Isolated Integration Tests', () => {
       expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000),
     });
 
-    facultyCookie = `teamproof_session=${sessionId}; Path=/; HttpOnly`;
+    facultyCookie = `${cookieName}=${sessionId}; Path=/; HttpOnly`;
 
     // Access faculty workspace
     const wsRes = await request(app)
@@ -252,24 +247,29 @@ describe('TeamProof Secure & Isolated Integration Tests', () => {
       .post('/api/v1/auth/change-password')
       .set('Cookie', studentCookie)
       .send({
-        currentPassword: 'WrongPassword!',
-        newPassword: 'NewPassword123!',
+        currentPassword: randomUUID(),
+        newPassword: randomUUID(),
       });
 
     expect(failRes.status).toBe(400);
     expect(failRes.body.error).toContain('Incorrect current password');
 
     // 2. Valid current password
+    const newPassword = randomUUID();
     const okRes = await request(app)
       .post('/api/v1/auth/change-password')
       .set('Cookie', studentCookie)
       .send({
-        currentPassword: 'Password123!',
-        newPassword: 'NewPassword123!',
+        currentPassword: loginPassword,
+        newPassword,
       });
 
     expect(okRes.status).toBe(200);
     expect(okRes.body.message).toContain('Password changed successfully');
+    await request(app).get('/api/v1/auth/me').set('Cookie', studentCookie).expect(401);
+    const fresh = await request(app).post('/api/v1/auth/login')
+      .send({ email: studentUser.email, password: newPassword }).expect(200);
+    studentCookie = fresh.headers['set-cookie'][0];
   });
 
   it('GET /api/v1/notifications - should retrieve notifications and allow marking as read', async () => {

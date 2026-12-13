@@ -1,4 +1,6 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { ProjectScope, workspaceQuery } from './ProjectScope.jsx';
 import { useNavigate } from 'react-router-dom';
 import {
   Upload,
@@ -9,14 +11,14 @@ import {
 import { api } from '../services/api.js';
 import { useAuth } from '../context/AuthContext.jsx';
 
-export const SubmitContributionPage = () => {
+export const SubmitContributionPage = () => (
+  <ProjectScope>{project => <SelectedProject project={project}/>}</ProjectScope>
+);
+
+function SelectedProject({ project }) {
   const { user } = useAuth();
   const navigate = useNavigate();
 
-  const [project, setProject] = useState(null);
-  const [tasks, setTasks] = useState([]);
-  const [members, setMembers] = useState([]);
-  const [loading, setLoading] = useState(true);
 
   // Form State
   const [taskId, setTaskId] = useState('');
@@ -30,29 +32,23 @@ export const SubmitContributionPage = () => {
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
 
-  useEffect(() => {
-    const fetchData = async () => {
-      try {
-        const projRes = await api.get('/projects');
-        if (projRes.data.projects.length > 0) {
-          const cur = projRes.data.projects[0];
-          setProject(cur);
-
-          const [tasksRes, membersRes] = await Promise.all([
-            api.get(`/projects/${cur._id}/tasks`),
-            api.get(`/projects/${cur._id}/members`),
-          ]);
-          setTasks(tasksRes.data.tasks);
-          setMembers(membersRes.data.members.map((m) => m.user));
-        }
-      } catch (err) {
-        console.error(err);
-      } finally {
-        setLoading(false);
-      }
-    };
-    fetchData();
-  }, []);
+  const scope = useQuery({
+    ...workspaceQuery, queryKey: ['workspace', user._id, project._id, 'board'],
+    queryFn: async ({ signal }) => {
+      const [work, people, goals] = await Promise.all(['tasks', 'members', 'milestones'].map(url =>
+        api.get('/projects/' + project._id + '/' + url, { signal, timeout: 10000 })));
+      return {
+        tasks: work.data.tasks,
+        members: people.data.members.map(m => m.user).filter(Boolean),
+        milestones: goals.data.milestones,
+      };
+    },
+  });
+  if (scope.isError) return <div className="ws-bar" role="alert">
+    Couldn’t load this project. <button onClick={() => scope.refetch()}>Retry</button>
+  </div>;
+  if (!scope.data) return <p role="status">Loading project…</p>;
+  const { tasks, members } = scope.data;
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -89,12 +85,12 @@ export const SubmitContributionPage = () => {
   const eligibleReviewers = members.filter((m) => m._id !== user?._id);
 
   return (
-    <div className="max-w-4xl mx-auto space-y-6">
+    <div hidden={scope.isFetching} className="max-w-4xl mx-auto space-y-6">
       {/* Top Header */}
       <div>
         <h1 className="text-2xl font-bold text-[#172B21] dark:text-[#F1F5F3] tracking-tight">Submit a contribution</h1>
         <p className="text-sm text-[#52665A] dark:text-[#A5AFAB] mt-0.5">
-          Record and submit tangible proof of your work for teammate verification and faculty grading.
+          Submit work for review. A leader can issue a separate contribution for confirmation.
         </p>
       </div>
 
@@ -110,10 +106,10 @@ export const SubmitContributionPage = () => {
 
           <form onSubmit={handleSubmit} className="space-y-4">
             <div>
-              <label className="block text-xs font-semibold text-[#172B21] dark:text-[#F1F5F3] mb-1">
+              <label htmlFor="evidence-task" className="block text-xs font-semibold text-[#172B21] dark:text-[#F1F5F3] mb-1">
                 Link to Task (Recommended)
               </label>
-              <select
+              <select id="evidence-task"
                 value={taskId}
                 onChange={(e) => setTaskId(e.target.value)}
                 className="w-full px-3 py-2 text-xs rounded-lg border border-[#DFE9E1] dark:border-[#30383A] bg-white dark:bg-[#111416] text-[#172B21] dark:text-[#F1F5F3] focus:outline-none focus:border-[#15966A] dark:focus:border-[#35B982] focus:ring-1 focus:ring-[#15966A] dark:focus:ring-[#35B982]"
@@ -128,10 +124,10 @@ export const SubmitContributionPage = () => {
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-[#172B21] dark:text-[#F1F5F3] mb-1">
+              <label htmlFor="evidence-title" className="block text-xs font-semibold text-[#172B21] dark:text-[#F1F5F3] mb-1">
                 Contribution Title *
               </label>
-              <input
+              <input id="evidence-title"
                 type="text"
                 required
                 placeholder="e.g. Implemented registration form validation"
@@ -143,8 +139,8 @@ export const SubmitContributionPage = () => {
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
-                <label className="block text-xs font-semibold text-[#172B21] dark:text-[#F1F5F3] mb-1">Category *</label>
-                <select
+                <label htmlFor="evidence-category" className="block text-xs font-semibold text-[#172B21] dark:text-[#F1F5F3] mb-1">Category *</label>
+                <select id="evidence-category"
                   value={category}
                   onChange={(e) => setCategory(e.target.value)}
                   className="w-full px-3 py-2 text-xs rounded-lg border border-[#DFE9E1] dark:border-[#30383A] bg-white dark:bg-[#111416] text-[#172B21] dark:text-[#F1F5F3] focus:outline-none focus:border-[#15966A] dark:focus:border-[#35B982] focus:ring-1 focus:ring-[#15966A] dark:focus:ring-[#35B982]"
@@ -160,10 +156,10 @@ export const SubmitContributionPage = () => {
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-[#172B21] dark:text-[#F1F5F3] mb-1">
+                <label htmlFor="evidence-reviewer" className="block text-xs font-semibold text-[#172B21] dark:text-[#F1F5F3] mb-1">
                   Requested Teammate Reviewer
                 </label>
-                <select
+                <select id="evidence-reviewer"
                   value={requestedReviewerId}
                   onChange={(e) => setRequestedReviewerId(e.target.value)}
                   className="w-full px-3 py-2 text-xs rounded-lg border border-[#DFE9E1] dark:border-[#30383A] bg-white dark:bg-[#111416] text-[#172B21] dark:text-[#F1F5F3] focus:outline-none focus:border-[#15966A] dark:focus:border-[#35B982] focus:ring-1 focus:ring-[#15966A] dark:focus:ring-[#35B982]"
@@ -179,10 +175,10 @@ export const SubmitContributionPage = () => {
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-[#172B21] dark:text-[#F1F5F3] mb-1">
+              <label htmlFor="evidence-description" className="block text-xs font-semibold text-[#172B21] dark:text-[#F1F5F3] mb-1">
                 Detailed Explanation & Scope of Work *
               </label>
-              <textarea
+              <textarea id="evidence-description"
                 rows={4}
                 required
                 placeholder="Explain the problem solved, your architectural decisions, trade-offs, and what exactly you contributed..."
@@ -193,12 +189,12 @@ export const SubmitContributionPage = () => {
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-[#172B21] dark:text-[#F1F5F3] mb-1">
+              <label htmlFor="evidence-link" className="block text-xs font-semibold text-[#172B21] dark:text-[#F1F5F3] mb-1">
                 External Artifact Link (GitHub PR, Figma, Doc, Deployment)
               </label>
               <div className="relative">
                 <LinkIcon className="w-4 h-4 text-[#84948A] dark:text-[#858F8C] absolute left-3 top-1/2 -translate-y-1/2" />
-                <input
+                <input id="evidence-link"
                   type="url"
                   placeholder="https://github.com/... or https://figma.com/..."
                   value={externalUrl}
@@ -210,19 +206,19 @@ export const SubmitContributionPage = () => {
 
             {/* File Upload Zone */}
             <div>
-              <label className="block text-xs font-semibold text-[#172B21] dark:text-[#F1F5F3] mb-1">
+              <label htmlFor="evidence-file" className="block text-xs font-semibold text-[#172B21] dark:text-[#F1F5F3] mb-1">
                 Attach Supporting Evidence File (Optional)
               </label>
-              <label className="border-2 border-dashed border-[#DFE9E1] dark:border-[#30383A] rounded-xl p-5 flex flex-col items-center justify-center cursor-pointer hover:border-[#15966A] dark:hover:border-[#35B982] bg-[#F2F8F4] dark:bg-[#111416] transition group">
+              <label className="focus-within:ring-2 focus-within:ring-emerald-600 border-2 border-dashed border-[#DFE9E1] dark:border-[#30383A] rounded-xl p-5 flex flex-col items-center justify-center cursor-pointer hover:border-[#15966A] dark:hover:border-[#35B982] bg-[#F2F8F4] dark:bg-[#111416] transition group">
                 <Upload className="w-6 h-6 text-[#84948A] dark:text-[#858F8C] group-hover:text-[#15966A] dark:group-hover:text-[#35B982] mb-2 transition-colors" />
                 <span className="text-xs font-medium text-[#172B21] dark:text-[#F1F5F3]">
                   {file ? file.name : 'Upload screenshot, PDF, diagram, or test log'}
                 </span>
-                <span className="text-[11px] text-[#52665A] dark:text-[#A5AFAB] mt-1">PNG, JPG, PDF up to 10MB</span>
-                <input
-                  type="file"
+                <span className="text-[11px] text-[#52665A] dark:text-[#A5AFAB] mt-1">PNG, JPEG or static PDF · up to 10 MB</span>
+                <input id="evidence-file"
+                  type="file" accept="image/png,image/jpeg,application/pdf"
                   onChange={(e) => setFile(e.target.files?.[0] || null)}
-                  className="hidden"
+                  className="sr-only"
                 />
               </label>
             </div>
@@ -260,11 +256,11 @@ export const SubmitContributionPage = () => {
               </li>
               <li className="flex items-start gap-2">
                 <span className="text-[#15966A] dark:text-[#35B982] font-bold">✓</span>
-                <span>All evidence entries are time-stamped and recorded in the immutable audit log.</span>
+                <span>Submissions record the contributor, date and review status.</span>
               </li>
               <li className="flex items-start gap-2">
                 <span className="text-[#15966A] dark:text-[#35B982] font-bold">✓</span>
-                <span>Non-code contributions (research, system architecture, UX specs) receive equal evaluation weight.</span>
+                <span>Evaluators choose the categories and weights for an assessment.</span>
               </li>
             </ul>
           </div>

@@ -1,14 +1,19 @@
 import { z } from 'zod';
 
+export const newPasswordSchema = z.string().max(256)
+  .refine(value => [...value].length >= 15 && value.trim().length > 0,
+    'Use a password with at least 15 characters.');
+export const emailSchema = z.string().trim().max(254).email('Invalid email address').toLowerCase();
+
 export const registerSchema = z.object({
-  name: z.string().min(2, 'Name must be at least 2 characters'),
-  email: z.string().email('Invalid email address'),
-  password: z.string().min(6, 'Password must be at least 6 characters'),
+  name: z.string().trim().min(2, 'Name must be at least 2 characters').max(50),
+  email: emailSchema,
+  password: newPasswordSchema,
 });
 
 export const loginSchema = z.object({
-  email: z.string().email('Invalid email address'),
-  password: z.string().min(1, 'Password is required'),
+  email: emailSchema,
+  password: z.string().min(1, 'Password is required').max(1024),
 });
 
 export const updateProfileSchema = z.object({
@@ -17,8 +22,8 @@ export const updateProfileSchema = z.object({
 });
 
 export const changePasswordSchema = z.object({
-  currentPassword: z.string().min(1, 'Current password is required'),
-  newPassword: z.string().min(6, 'New password must be at least 6 characters'),
+  currentPassword: z.string().min(1, 'Current password is required').max(1024),
+  newPassword: newPasswordSchema,
 });
 
 export const createProjectSchema = z.object({
@@ -83,11 +88,17 @@ export const createEvidenceSchema = z.object({
       'Other Deliverables',
     ])
   ),
-  externalUrl: z.string().url('Must be a valid URL').optional().or(z.literal('')),
+  externalUrl: z.string().max(2048).refine(value => {
+    try {
+      const url = new URL(value);
+      return ['https:', 'http:'].includes(url.protocol) && !url.username && !url.password;
+    } catch { return false; }
+  }, 'Enter an HTTP or HTTPS link without credentials.').optional().or(z.literal('')),
   requestedReviewerId: z.string().optional(),
 });
 
 export const createReviewSchema = z.object({
+  workspaceUpdatedAt: z.string().datetime().optional(),
   decision: z.enum(['Verified', 'Needs Changes']),
   comment: z.string().min(3, 'Review comment / explanation is required'),
 });
