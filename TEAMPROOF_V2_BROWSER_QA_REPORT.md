@@ -72,7 +72,7 @@ Every public and authenticated route in `apps/web/src/App.jsx` was loaded and ve
 ## 5. Bugs Found & Fixed
 
 ### Bug 1: TanStack Query v5 Missing `queryFn` Console Errors
-- **Location:** [useProjectSelection.js](file:///Users/tanveersingh/College_Work/5th%20sem/BEE/TeamProof/apps/web/src/pages/useProjectSelection.js#L11)
+- **Location:** `apps/web/src/pages/useProjectSelection.js#L11`
 - **Symptom:** Every authenticated page mount logged `No queryFn was passed as an option, and no default queryFn was found` to the browser console (~50+ errors across a full navigation pass).
 - **Root Cause:** `useQuery({ queryKey: key, initialData: '', enabled: false, gcTime: Infinity })` omitted `queryFn`, which TanStack Query v5 logs as an error even when `enabled: false`.
 - **Fix:** Added `queryFn: () => client.getQueryData(key) ?? ''` while keeping `initialData: ''`, `enabled: false`, and `gcTime: Infinity`.

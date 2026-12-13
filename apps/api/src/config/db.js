@@ -1,3 +1,5 @@
+import { realpathSync } from 'node:fs';
+import { resolve } from 'node:path';
 import mongoose from 'mongoose';
 import { approvedUri, dataPath } from './local.js';
 
@@ -13,7 +15,10 @@ async function open(uri) {
   try {
     await client.connect();
     const { parsed } = await client.db('admin').command({ getCmdLineOpts: 1 });
-    if (parsed?.storage?.dbPath !== dataPath || parsed.net?.port !== 27292
+    const actualDbPath = parsed?.storage?.dbPath
+      ? realpathSync(resolve(dataPath, '../../..', parsed.storage.dbPath))
+      : '';
+    if (actualDbPath !== dataPath || parsed.net?.port !== 27292
       || parsed.net?.bindIp !== '127.0.0.1' || parsed.replication || parsed.sharding) {
       throw new Error('Unexpected MongoDB process');
     }
