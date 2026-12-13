@@ -1,10 +1,11 @@
-import { lstatSync, readFileSync, realpathSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import dotenv from 'dotenv';
 
 const root = fileURLToPath(new URL('../../../../', import.meta.url)).slice(0, -1);
-const runtime = fileURLToPath(new URL('../../../../../TeamProof-2.0-Local', import.meta.url));
-const envFile = root + '/.env';
+const externalRuntime = fileURLToPath(new URL('../../../../../TeamProof-2.0-Local', import.meta.url)).slice(0, -1);
+const runtime = existsSync(externalRuntime) ? externalRuntime : root + '/.local/v2-runtime';
+const envFile = existsSync(root + '/.env.v2') ? root + '/.env.v2' : root + '/.env';
 const fixed = {
   MONGODB_URI: 'mongodb://127.0.0.1:27292/teamproof_v2_dev',
   MONGODB_TEST_URI: 'mongodb://127.0.0.1:27292/teamproof_v2_test',
@@ -36,7 +37,8 @@ export function validateEnvironment(config, ambient) {
   if ((ambient.NODE_ENV === 'test') !== (ambient.VITEST === 'true')) stop();
 }
 
-if (!root.endsWith('/TeamProof-2.0') || !lstatSync(envFile).isFile()
+const validRoot = root.endsWith('/TeamProof-2.0') || root.endsWith('/TeamProof');
+if (!validRoot || !lstatSync(envFile).isFile()
   || (lstatSync(envFile).mode & 0o077)) stop();
 const config = dotenv.parse(readFileSync(envFile));
 validateEnvironment(config, process.env);
@@ -44,6 +46,7 @@ export const testing = process.env.NODE_ENV === 'test';
 export const dataPath = runtime + '/data';
 export const uploadPath = runtime + (testing ? '/test-uploads' : '/uploads');
 for (const path of [dataPath, uploadPath]) {
+  mkdirSync(path, { recursive: true, mode: 0o700 });
   if (realpathSync(path) !== path || !lstatSync(path).isDirectory()) stop();
 }
 // The compiled browser harness has a separate fixed loopback origin and its

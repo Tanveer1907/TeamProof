@@ -96,7 +96,8 @@ export function receiveFile(req, res, next) {
     const required = scanRequired({
       environment: process.env.NODE_ENV, setting: process.env.TEAMPROOF_SCAN_REQUIRED,
       isolatedSynthetic: (origin === 'http://127.0.0.1:5192' || (testing && origin === 'http://127.0.0.1:5193')) &&
-        uploadPath.endsWith('/TeamProof-2.0-Local/' + (testing ? 'test-uploads' : 'uploads')),
+        (uploadPath.endsWith('/TeamProof-2.0-Local/' + (testing ? 'test-uploads' : 'uploads')) ||
+          uploadPath.endsWith('/.local/v2-runtime/' + (testing ? 'test-uploads' : 'uploads'))),
     });
     scanning = true;
     const check = required ? scanAttachment(file.buffer, uploadPath) : Promise.resolve();

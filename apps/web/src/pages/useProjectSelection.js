@@ -8,7 +8,13 @@ export function useProjectSelection() {
   const { user } = useAuth();
   const client = useQueryClient();
   const key = ['project-choice', user._id];
-  const { data } = useQuery({ queryKey: key, initialData: '', enabled: false, gcTime: Infinity });
+  const { data } = useQuery({
+    queryKey: key,
+    queryFn: () => client.getQueryData(key) ?? '',
+    initialData: '',
+    enabled: false,
+    gcTime: Infinity,
+  });
   return [data, id => client.setQueryData(key, id)];
 }
 
