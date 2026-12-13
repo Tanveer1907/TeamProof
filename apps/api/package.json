@@ -4,10 +4,10 @@
   "type": "module",
   "scripts": {
     "dev": "node --watch src/server.js",
-    "build": "node -e 'console.log(\"@teamproof/api ready\")'",
+    "build": "node --experimental-vm-modules ../../scripts/release-api.mjs",
     "start": "node src/server.js",
     "seed": "node src/seed/seed.js",
-    "test": "vitest run"
+    "test": "vitest run --no-file-parallelism"
   },
   "dependencies": {
     "@teamproof/shared": "*",
@@ -17,12 +17,12 @@
     "dotenv": "^16.4.7",
     "express": "^4.21.2",
     "express-rate-limit": "^7.5.0",
-    "mongoose": "^8.9.5",
-    "multer": "^1.4.5-lts.1",
-    "zod": "^3.24.1"
+    "mongoose": "9.13.4",
+    "multer": "2.5.0",
+    "zod": "4.6.7"
   },
   "devDependencies": {
     "supertest": "^7.0.0",
-    "vitest": "^3.0.4"
+    "vitest": "5.1.2"
   }
 }

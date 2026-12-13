@@ -4,6 +4,9 @@ const GitHubActivitySchema = new Schema(
   {
     project: { type: Schema.Types.ObjectId, ref: 'Project', required: true, index: true },
     contributor: { type: Schema.Types.ObjectId, ref: 'User' },
+    categories: { type: [String], enum: ['source', 'tests', 'documentation', 'generated', 'other'], default: undefined },
+    candidate: { type: Schema.Types.ObjectId, ref: 'User' },
+    installationId: Number, repositoryId: Number, revisionDigest: String, headSha: String,
     githubUsername: { type: String, lowercase: true, trim: true },
     githubAuthorName: { type: String },
     githubAuthorEmail: { type: String },
@@ -28,5 +31,11 @@ const GitHubActivitySchema = new Schema(
 
 GitHubActivitySchema.index({ project: 1, activityType: 1, externalId: 1 }, { sparse: true });
 GitHubActivitySchema.index({ project: 1, deliveryId: 1 }, { sparse: true });
+
+// Existing unbound demo records are excluded. No legacy backfill.
+GitHubActivitySchema.index(
+  { project: 1, installationId: 1, repositoryId: 1, activityType: 1, externalId: 1 },
+  { unique: true, partialFilterExpression: { installationId: { $type: 'number' }, repositoryId: { $type: 'number' } } },
+);
 
 export const GitHubActivity = mongoose.model('GitHubActivity', GitHubActivitySchema);

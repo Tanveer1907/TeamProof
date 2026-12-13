@@ -1,7 +1,5 @@
+import { fixturePassword } from '../config/local.js';
 import argon2 from 'argon2';
-import path from 'path';
-import { fileURLToPath } from 'url';
-import dotenv from 'dotenv';
 import { connectDB, closeDB } from '../config/db.js';
 import { User } from '../models/User.js';
 import { Project } from '../models/Project.js';
@@ -13,27 +11,23 @@ import { EvidenceReview } from '../models/EvidenceReview.js';
 import { Activity } from '../models/Activity.js';
 import { GitHubActivity } from '../models/GitHubActivity.js';
 
-// Resolve dotenv path consistently
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
-dotenv.config({ path: path.resolve(__dirname, '../../../../.env') });
-dotenv.config({ path: path.resolve(__dirname, '../../.env') });
 
 /**
- * Non-destructive, idempotent seed script.
+ * One-time initialization of fresh local fixtures.
  * Preserves user-created data and safely upserts demo records.
  */
 async function runSeed() {
-  console.log('[Seed] Starting idempotent TeamProof database seeding...');
+  console.log('[Seed] Starting V2 fixture initialization...');
   await connectDB();
 
-  const passwordHash = await argon2.hash('DemoPass123!');
+  const passwordHash = await argon2.hash(fixturePassword);
 
+  if (await User.exists({})) throw new Error('Seed requires an empty user collection');
   // 1. Safe Upsert Users (keyed by unique email)
   const usersToUpsert = [
     {
       name: 'Aarav Mehta',
-      email: 'aarav@teamproof.edu',
+      email: 'aarav@v2.example.invalid',
       passwordHash,
       role: 'student',
       avatar: 'AM',
@@ -41,7 +35,7 @@ async function runSeed() {
     },
     {
       name: 'Nisha Rao',
-      email: 'nisha@teamproof.edu',
+      email: 'nisha@v2.example.invalid',
       passwordHash,
       role: 'student',
       avatar: 'NR',
@@ -49,7 +43,7 @@ async function runSeed() {
     },
     {
       name: 'Rohan Shah',
-      email: 'rohan@teamproof.edu',
+      email: 'rohan@v2.example.invalid',
       passwordHash,
       role: 'student',
       avatar: 'RS',
@@ -57,7 +51,7 @@ async function runSeed() {
     },
     {
       name: 'Dr. Neelam Kumari',
-      email: 'faculty@teamproof.edu',
+      email: 'faculty@v2.example.invalid',
       passwordHash,
       role: 'faculty',
       avatar: 'FAC',
@@ -69,17 +63,17 @@ async function runSeed() {
   for (const u of usersToUpsert) {
     const userDoc = await User.findOneAndUpdate(
       { email: u.email },
-      { $set: u },
-      { upsert: true, new: true, setDefaultsOnInsert: true }
+      { $setOnInsert: u },
+      { upsert: true, returnDocument: 'after', setDefaultsOnInsert: true }
     );
     userMap.set(u.email, userDoc);
   }
   console.log('[Seed] Ensured demo users (Aarav, Nisha, Rohan, Dr. Neelam Kumari)');
 
-  const aarav = userMap.get('aarav@teamproof.edu');
-  const nisha = userMap.get('nisha@teamproof.edu');
-  const rohan = userMap.get('rohan@teamproof.edu');
-  const faculty = userMap.get('faculty@teamproof.edu');
+  const aarav = userMap.get('aarav@v2.example.invalid');
+  const nisha = userMap.get('nisha@v2.example.invalid');
+  const rohan = userMap.get('rohan@v2.example.invalid');
+  const faculty = userMap.get('faculty@v2.example.invalid');
 
   // 2. Safe Upsert Demo Project
   let project = await Project.findOne({ title: 'CampusConnect', owner: aarav._id });
@@ -110,7 +104,7 @@ async function runSeed() {
     await Membership.findOneAndUpdate(
       { project: m.project, user: m.user },
       { $set: m },
-      { upsert: true, new: true, setDefaultsOnInsert: true }
+      { upsert: true, returnDocument: 'after', setDefaultsOnInsert: true }
     );
   }
 
@@ -202,7 +196,7 @@ async function runSeed() {
         },
         $set: t,
       },
-      { upsert: true, new: true, setDefaultsOnInsert: true }
+      { upsert: true, returnDocument: 'after', setDefaultsOnInsert: true }
     );
     taskMap.set(t.taskIdStr, taskDoc);
   }
@@ -268,7 +262,7 @@ async function runSeed() {
         $setOnInsert: { project: project._id },
         $set: e,
       },
-      { upsert: true, new: true, setDefaultsOnInsert: true }
+      { upsert: true, returnDocument: 'after', setDefaultsOnInsert: true }
     );
     evidenceMap.set(e.evidenceIdStr, evDoc);
   }
@@ -289,7 +283,7 @@ async function runSeed() {
           createdAt: new Date(Date.now() - 20 * 60 * 60 * 1000),
         },
       },
-      { upsert: true, new: true }
+      { upsert: true, returnDocument: 'after' }
     );
   }
 
@@ -303,7 +297,7 @@ async function runSeed() {
           createdAt: new Date(Date.now() - 44 * 60 * 60 * 1000),
         },
       },
-      { upsert: true, new: true }
+      { upsert: true, returnDocument: 'after' }
     );
   }
 
@@ -317,7 +311,7 @@ async function runSeed() {
           createdAt: new Date(Date.now() - 60 * 60 * 60 * 1000),
         },
       },
-      { upsert: true, new: true }
+      { upsert: true, returnDocument: 'after' }
     );
   }
 
@@ -419,11 +413,11 @@ async function runSeed() {
     );
   }
 
-  console.log('[Seed] Idempotent seed completed successfully. No user data was deleted.');
+  console.log('[Seed] V2 fixture initialization completed.');
   await closeDB();
 }
 
 runSeed().catch(err => {
-  console.error('[Seed] Error during seeding:', err);
+  console.error('Seed stopped. Check isolation and ensure this is a fresh development database.');
   process.exit(1);
 });

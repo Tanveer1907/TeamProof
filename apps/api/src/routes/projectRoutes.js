@@ -1,7 +1,13 @@
+import { Membership } from '../models/Membership.js';
+import { Project } from '../models/Project.js';
+import { sharingRouter } from './sharingRoutes.js';
+import { evaluationRouter } from './evaluationRoutes.js';
+import { artifactRouter } from './artifactRoutes.js';
+import { getSourceSuggestion } from '../services/sourceSuggestion.js';
+import { getSourceReview } from '../services/sourceReview.js';
+import { receiveFile, uploadLimit } from '../services/attachment.js';
 import { Router } from 'express';
-import multer from 'multer';
-import path from 'path';
-import { requireAuth, requireProjectMember } from '../middleware/auth.js';
+import { requireAuth, requireProjectMember, memberCommand, ownerCommand } from '../middleware/auth.js';
 import {
   listProjects,
   createProject,
@@ -32,32 +38,8 @@ import {
 } from '../controllers/githubController.js';
 import { getFacultyWorkspace } from '../controllers/facultyController.js';
 
-const storage = multer.diskStorage({
-  destination: (req, file, cb) => {
-    cb(null, path.resolve(process.cwd(), 'uploads'));
-  },
-  filename: (req, file, cb) => {
-    const ext = path.extname(file.originalname);
-    const unique = `${Date.now()}-${Math.round(Math.random() * 1e9)}${ext}`;
-    cb(null, unique);
-  },
-});
-
-const upload = multer({
-  storage,
-  limits: { fileSize: 10 * 1024 * 1024 }, // 10MB
-  fileFilter: (req, file, cb) => {
-    const allowed = ['.pdf', '.png', '.jpg', '.jpeg', '.zip', '.doc', '.docx'];
-    const ext = path.extname(file.originalname).toLowerCase();
-    if (allowed.includes(ext)) {
-      cb(null, true);
-    } else {
-      cb(new Error('Invalid file type. Only PDF, PNG, JPG, and DOC files are accepted.'));
-    }
-  },
-});
-
 export const projectRouter = Router();
+projectRouter.use('/:projectId/passport-shares', sharingRouter);
 
 // Project collection routes
 projectRouter.get('/', requireAuth, listProjects);
@@ -65,34 +47,50 @@ projectRouter.post('/', requireAuth, createProject);
 
 // Single project routes
 projectRouter.get('/:projectId', requireAuth, requireProjectMember(), getProject);
-projectRouter.patch('/:projectId', requireAuth, requireProjectMember(['owner']), updateProject);
+projectRouter.patch('/:projectId', requireAuth, ownerCommand(updateProject));
 projectRouter.get('/:projectId/members', requireAuth, requireProjectMember(), getProjectMembers);
-projectRouter.post('/:projectId/members', requireAuth, requireProjectMember(['owner']), addProjectMember);
+projectRouter.post('/:projectId/members', requireAuth, ownerCommand(addProjectMember));
 
 // Tasks
+projectRouter.post('/:projectId/leave', requireAuth, memberCommand(async (req, res) => {
+  const { projectId } = req.params;
+  if (!req.is('application/json') || req.originalUrl.includes('?') ||
+      Object.keys(req.body).length !== 1 || req.body.confirm !== 'LEAVE') return res.sendStatus(400);
+  if (req.projectMembership.role === 'owner' || await Project.exists({
+    _id: projectId, 'leadership.pending.membership': req.projectMembership._id,
+  })) return res.status(409).json({ error: 'Resolve ownership or the pending transfer first.' });
+  const result = await Membership.updateOne({
+    _id: req.projectMembership._id, user: req.user._id, project: projectId, status: 'active',
+  }, { $set: { status: 'left' } });
+  res.sendStatus(result.modifiedCount === 1 ? 204 : 409);
+}));
+
 projectRouter.get('/:projectId/tasks', requireAuth, requireProjectMember(), listTasks);
-projectRouter.post('/:projectId/tasks', requireAuth, requireProjectMember(), createTask);
+projectRouter.post('/:projectId/tasks', requireAuth, memberCommand(createTask));
 projectRouter.get('/:projectId/tasks/:taskId', requireAuth, requireProjectMember(), getTask);
-projectRouter.patch('/:projectId/tasks/:taskId', requireAuth, requireProjectMember(), updateTask);
-projectRouter.delete('/:projectId/tasks/:taskId', requireAuth, requireProjectMember(['owner']), deleteTask);
+projectRouter.patch('/:projectId/tasks/:taskId', requireAuth, memberCommand(updateTask));
+projectRouter.delete('/:projectId/tasks/:taskId', requireAuth, ownerCommand(deleteTask));
 
 // Milestones
 projectRouter.get('/:projectId/milestones', requireAuth, requireProjectMember(), listMilestones);
-projectRouter.post('/:projectId/milestones', requireAuth, requireProjectMember(['owner']), createMilestone);
+projectRouter.post('/:projectId/milestones', requireAuth, ownerCommand(createMilestone));
 
 // Evidence
 projectRouter.get('/:projectId/evidence', requireAuth, requireProjectMember(), listEvidence);
-projectRouter.post('/:projectId/evidence', requireAuth, requireProjectMember(), upload.single('file'), createEvidence);
+projectRouter.post('/:projectId/evidence', requireAuth, requireProjectMember(), uploadLimit, receiveFile, memberCommand(createEvidence));
+projectRouter.use('/:projectId/evidence/:evidenceId/journal', artifactRouter);
 projectRouter.get('/:projectId/evidence/:evidenceId', requireAuth, requireProjectMember(), getEvidence);
 
 // Reviews
-projectRouter.post('/:projectId/evidence/:evidenceId/reviews', requireAuth, requireProjectMember(), reviewEvidence);
+projectRouter.post('/:projectId/evidence/:evidenceId/reviews', requireAuth, memberCommand(reviewEvidence));
 projectRouter.get('/:projectId/reviews/pending', requireAuth, requireProjectMember(), getPendingReviews);
 
 // Activity
 projectRouter.get('/:projectId/activity', requireAuth, requireProjectMember(), listActivities);
 
 // GitHub
+projectRouter.get('/:projectId/source-review/:activityId/suggestion', requireAuth, requireProjectMember(['owner']), getSourceSuggestion);
+projectRouter.get('/:projectId/source-review', requireAuth, requireProjectMember(), getSourceReview);
 projectRouter.get('/:projectId/github/status', requireAuth, requireProjectMember(), getGitHubStatus);
 projectRouter.get(
   '/:projectId/github/repositories',
@@ -103,14 +101,12 @@ projectRouter.get(
 projectRouter.post(
   '/:projectId/github/connect',
   requireAuth,
-  requireProjectMember(['owner', 'faculty_reviewer', 'member']),
-  connectRepository
+  ownerCommand(connectRepository)
 );
 projectRouter.post(
   '/:projectId/github/disconnect',
   requireAuth,
-  requireProjectMember(['owner', 'faculty_reviewer', 'member']),
-  disconnectRepository
+  ownerCommand(disconnectRepository)
 );
 projectRouter.post(
   '/:projectId/github/sync',
@@ -122,15 +118,15 @@ projectRouter.get('/:projectId/github/activity', requireAuth, requireProjectMemb
 projectRouter.post(
   '/:projectId/github/map-contributor',
   requireAuth,
-  requireProjectMember(['owner', 'faculty_reviewer', 'member']),
-  mapContributor
+  ownerCommand(mapContributor)
 );
 projectRouter.post(
   '/:projectId/github/activities/:activityId/link',
   requireAuth,
-  requireProjectMember(),
-  linkActivityToTaskOrEvidence
+  ownerCommand(linkActivityToTaskOrEvidence)
 );
+
+projectRouter.use('/:projectId/evaluations', evaluationRouter);
 
 // Faculty Workspace: Strictly restricted to 'faculty_reviewer' and 'owner'. Ordinary members cannot access.
 projectRouter.get(

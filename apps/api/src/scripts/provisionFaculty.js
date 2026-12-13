@@ -1,25 +1,18 @@
-import path from 'path';
-import { fileURLToPath } from 'url';
-import dotenv from 'dotenv';
+import { readFileSync } from 'node:fs';
 import argon2 from 'argon2';
 import { connectDB, closeDB } from '../config/db.js';
 import { User } from '../models/User.js';
 
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
 
-dotenv.config({ path: path.resolve(__dirname, '../../../../.env') });
-dotenv.config({ path: path.resolve(__dirname, '../../.env') });
 
 async function provisionFaculty() {
   const args = process.argv.slice(2);
   const email = args[0]?.toLowerCase().trim();
   const name = args[1]?.trim();
-  const password = args[2];
+  const password = process.stdin.isTTY ? '' : readFileSync(0, 'utf8').trim();
 
-  if (!email || !name || !password) {
-    console.error('Usage: node apps/api/src/scripts/provisionFaculty.js <faculty_email> "<faculty_full_name>" "<initial_password>"');
-    console.error('Example: node apps/api/src/scripts/provisionFaculty.js dr.sharma@university.edu "Dr. R. Sharma" "SecurePass123!"');
+  if (args.length !== 2 || !email || !name || !password) {
+    console.error('Supply email and name only. Pass the password through standard input.');
     process.exit(1);
   }
 
@@ -58,6 +51,6 @@ async function provisionFaculty() {
 }
 
 provisionFaculty().catch((err) => {
-  console.error('[Provisioning Error]:', err.message);
+  console.error('Provisioning failed');
   process.exit(1);
 });

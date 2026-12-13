@@ -1,9 +1,9 @@
+import { testUri, webhookSecret } from '../src/config/local.js';
+import { randomUUID } from 'node:crypto';
+const loginPassword = randomUUID();
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import request from 'supertest';
 import crypto from 'crypto';
-import path from 'path';
-import { fileURLToPath } from 'url';
-import dotenv from 'dotenv';
 import { app } from '../src/server.js';
 import { connectDB, closeDB } from '../src/config/db.js';
 import { User } from '../src/models/User.js';
@@ -14,15 +14,8 @@ import { Evidence } from '../src/models/Evidence.js';
 import { GitHubActivity } from '../src/models/GitHubActivity.js';
 import { Session } from '../src/models/Session.js';
 
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
-dotenv.config({ path: path.resolve(__dirname, '../../../.env') });
-dotenv.config({ path: path.resolve(__dirname, '../.env') });
 
 describe('TeamProof GitHub Integration & Webhook Security Tests', () => {
-  const testUri = process.env.MONGODB_TEST_URI || 'mongodb://127.0.0.1:27017/teamproof_test';
-  const webhookSecret = process.env.GITHUB_WEBHOOK_SECRET || 'teamproof_dev_webhook_secret_key_32_characters_long';
-  process.env.GITHUB_WEBHOOK_SECRET = webhookSecret;
 
   let ownerCookie;
   let memberCookie;
@@ -31,6 +24,7 @@ describe('TeamProof GitHub Integration & Webhook Security Tests', () => {
   let testProject;
   let testTask;
   let testEvidence;
+  const commitTime = new Date().toISOString();
 
   function signPayload(body) {
     const jsonStr = typeof body === 'string' ? body : JSON.stringify(body);
@@ -58,7 +52,7 @@ describe('TeamProof GitHub Integration & Webhook Security Tests', () => {
       .send({
         name: 'GitHub Test Owner',
         email: 'gh_owner@teamproof.edu',
-        password: 'Password123!',
+        password: loginPassword,
       });
     ownerCookie = ownerRes.headers['set-cookie'][0];
     ownerUser = ownerRes.body.user;
@@ -69,7 +63,7 @@ describe('TeamProof GitHub Integration & Webhook Security Tests', () => {
       .send({
         name: 'GitHub Test Member',
         email: 'gh_member@teamproof.edu',
-        password: 'Password123!',
+        password: loginPassword,
       });
     memberCookie = memberRes.headers['set-cookie'][0];
     memberUser = memberRes.body.user;
@@ -85,14 +79,7 @@ describe('TeamProof GitHub Integration & Webhook Security Tests', () => {
       });
     testProject = projRes.body.project;
 
-    // 4. Add member to project with role 'member'
-    await request(app)
-      .post(`/api/v1/projects/${testProject._id}/members`)
-      .set('Cookie', ownerCookie)
-      .send({
-        userId: memberUser._id,
-        role: 'member',
-      });
+    // Keep the second account outside the project to exercise the membership gate.
 
     // 5. Create task
     const taskRes = await request(app)
@@ -119,11 +106,11 @@ describe('TeamProof GitHub Integration & Webhook Security Tests', () => {
     await closeDB();
   });
 
-  it('GET /api/v1/github/app-info - should return app metadata and install URL', async () => {
+  it('GET /api/v1/github/app-info - should return fixture metadata without an install URL', async () => {
     const res = await request(app).get('/api/v1/github/app-info');
     expect(res.status).toBe(200);
     expect(res.body.appSlug).toBeDefined();
-    expect(res.body.installUrl).toContain('/installations/new');
+    expect(res.body.installUrl).toBeNull();
   });
 
   it('GET /api/v1/projects/:projectId/github/status - initially reports disconnected (never fake demo data)', async () => {
@@ -136,33 +123,33 @@ describe('TeamProof GitHub Integration & Webhook Security Tests', () => {
     expect(res.body.repository).toBeNull();
   });
 
-  it('POST /api/v1/projects/:projectId/github/connect - rejects unauthorized regular member', async () => {
+  it('POST /api/v1/projects/:projectId/github/connect - rejects a nonmember', async () => {
     const res = await request(app)
       .post(`/api/v1/projects/${testProject._id}/github/connect`)
       .set('Cookie', memberCookie)
       .send({
-        fullName: 'Tanveer1907/TeamProof',
+        installationId: 41, repositoryId: 52, fullName: 'fixture-org/TeamProof',
         defaultBranch: 'main',
       });
 
     expect(res.status).toBe(403);
   });
 
-  it('POST /api/v1/projects/:projectId/github/connect - connects genuine repository for project owner', async () => {
+  it('POST /api/v1/projects/:projectId/github/connect - records local fixture metadata for project owner', async () => {
     const res = await request(app)
       .post(`/api/v1/projects/${testProject._id}/github/connect`)
       .set('Cookie', ownerCookie)
       .send({
-        fullName: 'Tanveer1907/TeamProof',
+        installationId: 41, repositoryId: 52, fullName: 'fixture-org/TeamProof',
         name: 'TeamProof',
-        owner: 'Tanveer1907',
-        htmlUrl: 'https://github.com/Tanveer1907/TeamProof',
+        owner: 'fixture-org',
+        htmlUrl: 'https://github.com/fixture-org/TeamProof',
         defaultBranch: 'main',
       });
 
     expect(res.status).toBe(200);
     expect(res.body.success).toBe(true);
-    expect(res.body.connection.fullName).toBe('Tanveer1907/TeamProof');
+    expect(res.body.connection.fullName).toBe('fixture-org/TeamProof');
 
     // Verify status endpoint reflects connection
     const statusRes = await request(app)
@@ -170,7 +157,7 @@ describe('TeamProof GitHub Integration & Webhook Security Tests', () => {
       .set('Cookie', ownerCookie);
 
     expect(statusRes.body.connected).toBe(true);
-    expect(statusRes.body.repository).toBe('Tanveer1907/TeamProof');
+    expect(statusRes.body.repository).toBe('fixture-org/TeamProof');
     expect(statusRes.body.branch).toBe('main');
   });
 
@@ -210,19 +197,17 @@ describe('TeamProof GitHub Integration & Webhook Security Tests', () => {
   it('POST /api/v1/github/webhook - processes push event and ingests commits', async () => {
     const payload = {
       ref: 'refs/heads/main',
-      repository: {
-        full_name: 'Tanveer1907/TeamProof',
-      },
+      installation: { id: 41 }, repository: { id: 52, full_name: 'fixture-org/TeamProof' },
       commits: [
         {
           id: 'a1b2c3d4e5f60718293a4b5c6d7e8f9012345678',
           message: 'feat(api): implement genuine github integration',
-          timestamp: new Date().toISOString(),
-          url: 'https://github.com/Tanveer1907/TeamProof/commit/a1b2c3d4e5f60718293a4b5c6d7e8f9012345678',
+          timestamp: commitTime,
+          url: 'https://github.com/fixture-org/TeamProof/commit/a1b2c3d4e5f60718293a4b5c6d7e8f9012345678',
           author: {
             name: 'Tanveer Singh',
-            email: 'gh_owner@teamproof.edu', // Matches owner email for auto-mapping
-            username: 'Tanveer1907',
+            email: 'gh_owner@teamproof.edu', // Matching email cannot prove identity
+            username: 'fixture-org',
           },
         },
       ],
@@ -241,7 +226,7 @@ describe('TeamProof GitHub Integration & Webhook Security Tests', () => {
     expect(res.body.success).toBe(true);
     expect(res.body.processedCount).toBe(1);
 
-    // Verify activity was saved and mapped
+    // Verify activity remains an unattributed fixture
     const act = await GitHubActivity.findOne({
       project: testProject._id,
       externalId: 'a1b2c3d4e5f60718293a4b5c6d7e8f9012345678',
@@ -250,26 +235,26 @@ describe('TeamProof GitHub Integration & Webhook Security Tests', () => {
     expect(act).toBeDefined();
     expect(act?.activityType).toBe('commit');
     expect(act?.refNumber).toBe('a1b2c3d');
-    expect(act?.isDemoData).toBe(false);
-    expect(act?.contributor?.toString()).toBe(ownerUser._id.toString());
+    expect(act?.isDemoData).toBe(true);
+    expect(act?.contributor).toBeUndefined();
+    expect(act?.candidate).toBeNull();
+    expect(act?.githubAuthorEmail).toBeUndefined();
   });
 
   it('POST /api/v1/github/webhook - push event is idempotent on duplicate delivery', async () => {
     const payload = {
       ref: 'refs/heads/main',
-      repository: {
-        full_name: 'Tanveer1907/TeamProof',
-      },
+      installation: { id: 41 }, repository: { id: 52, full_name: 'fixture-org/TeamProof' },
       commits: [
         {
           id: 'a1b2c3d4e5f60718293a4b5c6d7e8f9012345678',
           message: 'feat(api): implement genuine github integration',
-          timestamp: new Date().toISOString(),
-          url: 'https://github.com/Tanveer1907/TeamProof/commit/a1b2c3d4e5f60718293a4b5c6d7e8f9012345678',
+          timestamp: commitTime,
+          url: 'https://github.com/fixture-org/TeamProof/commit/a1b2c3d4e5f60718293a4b5c6d7e8f9012345678',
           author: {
             name: 'Tanveer Singh',
             email: 'gh_owner@teamproof.edu',
-            username: 'Tanveer1907',
+            username: 'fixture-org',
           },
         },
       ],
@@ -277,12 +262,13 @@ describe('TeamProof GitHub Integration & Webhook Security Tests', () => {
 
     const sig = signPayload(payload);
 
-    await request(app)
+    const duplicate = await request(app)
       .post('/api/v1/github/webhook')
       .set('x-github-event', 'push')
       .set('x-github-delivery', 'delivery-uuid-001')
       .set('x-hub-signature-256', sig)
-      .send(payload);
+      .send(payload).expect(200);
+    expect(duplicate.body.processedCount).toBe(0);
 
     const count = await GitHubActivity.countDocuments({
       project: testProject._id,
@@ -296,15 +282,15 @@ describe('TeamProof GitHub Integration & Webhook Security Tests', () => {
     // 1. PR Opened
     const openedPayload = {
       action: 'opened',
-      repository: { full_name: 'Tanveer1907/TeamProof' },
+      installation: { id: 41 }, repository: { id: 52, full_name: 'fixture-org/TeamProof' },
       pull_request: {
         number: 42,
         title: 'Upgrade dashboard UI to modern SaaS layout',
         body: 'Implements purple theme and responsive metrics',
         state: 'open',
         merged: false,
-        html_url: 'https://github.com/Tanveer1907/TeamProof/pull/42',
-        user: { login: 'Tanveer1907' },
+        html_url: 'https://github.com/fixture-org/TeamProof/pull/42',
+        user: { login: 'fixture-org' },
         head: { ref: 'feature/ui-upgrade' },
         created_at: new Date().toISOString(),
       },
@@ -314,6 +300,7 @@ describe('TeamProof GitHub Integration & Webhook Security Tests', () => {
     const res1 = await request(app)
       .post('/api/v1/github/webhook')
       .set('x-github-event', 'pull_request')
+      .set('x-github-delivery', randomUUID())
       .set('x-hub-signature-256', sig1)
       .send(openedPayload);
 
@@ -326,14 +313,14 @@ describe('TeamProof GitHub Integration & Webhook Security Tests', () => {
     // 2. PR Merged
     const mergedPayload = {
       action: 'closed',
-      repository: { full_name: 'Tanveer1907/TeamProof' },
+      installation: { id: 41 }, repository: { id: 52, full_name: 'fixture-org/TeamProof' },
       pull_request: {
         number: 42,
         title: 'Upgrade dashboard UI to modern SaaS layout',
         state: 'closed',
         merged: true,
-        html_url: 'https://github.com/Tanveer1907/TeamProof/pull/42',
-        user: { login: 'Tanveer1907' },
+        html_url: 'https://github.com/fixture-org/TeamProof/pull/42',
+        user: { login: 'fixture-org' },
         updated_at: new Date().toISOString(),
       },
     };
@@ -342,6 +329,7 @@ describe('TeamProof GitHub Integration & Webhook Security Tests', () => {
     await request(app)
       .post('/api/v1/github/webhook')
       .set('x-github-event', 'pull_request')
+      .set('x-github-delivery', randomUUID())
       .set('x-hub-signature-256', sig2)
       .send(mergedPayload);
 
@@ -352,14 +340,14 @@ describe('TeamProof GitHub Integration & Webhook Security Tests', () => {
   it('POST /api/v1/github/webhook - processes issues event', async () => {
     const issuePayload = {
       action: 'opened',
-      repository: { full_name: 'Tanveer1907/TeamProof' },
+      installation: { id: 41 }, repository: { id: 52, full_name: 'fixture-org/TeamProof' },
       issue: {
         number: 7,
         title: 'Add dark mode persistence across refresh',
         body: 'Theme should persist in localStorage and sync with HTML class',
         state: 'open',
-        html_url: 'https://github.com/Tanveer1907/TeamProof/issues/7',
-        user: { login: 'Tanveer1907' },
+        html_url: 'https://github.com/fixture-org/TeamProof/issues/7',
+        user: { login: 'fixture-org' },
         created_at: new Date().toISOString(),
       },
     };
@@ -368,6 +356,7 @@ describe('TeamProof GitHub Integration & Webhook Security Tests', () => {
     const res = await request(app)
       .post('/api/v1/github/webhook')
       .set('x-github-event', 'issues')
+      .set('x-github-delivery', randomUUID())
       .set('x-hub-signature-256', sig)
       .send(issuePayload);
 
@@ -382,13 +371,13 @@ describe('TeamProof GitHub Integration & Webhook Security Tests', () => {
     // Ingest commit with unmapped username
     const unmappedPayload = {
       ref: 'refs/heads/feature',
-      repository: { full_name: 'Tanveer1907/TeamProof' },
+      installation: { id: 41 }, repository: { id: 52, full_name: 'fixture-org/TeamProof' },
       commits: [
         {
           id: 'e9d8c7b6a5f4e3d2c1b0123456789abcdef01234',
           message: 'docs: update contribution guidelines',
-          timestamp: new Date().toISOString(),
-          url: 'https://github.com/Tanveer1907/TeamProof/commit/e9d8c7b6a5f4e3d2c1b0123456789abcdef01234',
+          timestamp: commitTime,
+          url: 'https://github.com/fixture-org/TeamProof/commit/e9d8c7b6a5f4e3d2c1b0123456789abcdef01234',
           author: {
             name: 'External Contributor',
             email: 'external@otherdomain.com',
@@ -402,9 +391,12 @@ describe('TeamProof GitHub Integration & Webhook Security Tests', () => {
     await request(app)
       .post('/api/v1/github/webhook')
       .set('x-github-event', 'push')
+      .set('x-github-delivery', randomUUID())
       .set('x-hub-signature-256', sig)
       .send(unmappedPayload);
 
+    await request(app).post('/api/v1/projects/' + testProject._id + '/members')
+      .set('Cookie', ownerCookie).send({ email: memberUser.email, role: 'member' }).expect(201);
     // Map externalcoder to memberUser
     const mapRes = await request(app)
       .post(`/api/v1/projects/${testProject._id}/github/map-contributor`)
@@ -416,13 +408,22 @@ describe('TeamProof GitHub Integration & Webhook Security Tests', () => {
 
     expect(mapRes.status).toBe(200);
     expect(mapRes.body.success).toBe(true);
+    const status = await request(app).get('/api/v1/projects/' + testProject._id + '/github/status')
+      .set('Cookie', ownerCookie).expect(200);
+    expect(status.body).toMatchObject({ fixture: true, verified: false, installUrl: null });
+    expect(status.body).not.toHaveProperty('contributorMappings');
+    expect(status.body).not.toHaveProperty('htmlUrl');
+    const view = await request(app).get('/api/v1/projects/' + testProject._id).set('Cookie', ownerCookie).expect(200);
+    expect(view.body.project).not.toHaveProperty('githubContributorMappings');
 
-    // Verify activity now has memberUser as contributor
+    // Mapping is only a local suggestion, never verified attribution.
     const act = await GitHubActivity.findOne({
       project: testProject._id,
       externalId: 'e9d8c7b6a5f4e3d2c1b0123456789abcdef01234',
     });
-    expect(act?.contributor?.toString()).toBe(memberUser._id.toString());
+    expect(act?.candidate?.toString()).toBe(memberUser._id.toString());
+    expect(act?.contributor).toBeUndefined();
+    expect(mapRes.body.verified).toBe(false);
   });
 
   it('POST /api/v1/projects/:projectId/github/activities/:activityId/link - links activity to task and evidence', async () => {
@@ -438,6 +439,9 @@ describe('TeamProof GitHub Integration & Webhook Security Tests', () => {
       });
 
     expect(linkRes.status).toBe(200);
+    expect(Object.keys(linkRes.body.activity).sort()).toEqual(['_id', 'relatedEvidence', 'relatedTask']);
+    await request(app).post('/api/v1/projects/' + testProject._id + '/github/activities/' + act._id + '/link')
+      .set('Cookie', ownerCookie).send({ taskId: [testTask._id] }).expect(400);
     expect(linkRes.body.activity.relatedTask._id.toString()).toBe(testTask._id.toString());
     expect(linkRes.body.activity.relatedEvidence._id.toString()).toBe(testEvidence._id.toString());
   });
@@ -455,6 +459,9 @@ describe('TeamProof GitHub Integration & Webhook Security Tests', () => {
       .set('Cookie', ownerCookie);
 
     expect(statusRes.body.connected).toBe(false);
+    const past = await GitHubActivity.findOne({ project: testProject._id, externalId: '42' });
+    await request(app).post('/api/v1/projects/' + testProject._id + '/github/activities/' + past._id + '/link')
+      .set('Cookie', ownerCookie).send({ taskId: null }).expect(404);
     expect(statusRes.body.repository).toBeNull();
   });
 });

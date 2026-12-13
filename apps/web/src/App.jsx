@@ -16,6 +16,19 @@ import { GitHubActivityPage } from './pages/GitHubActivityPage.jsx';
 import { FacultyWorkspacePage } from './pages/FacultyWorkspacePage.jsx';
 import { ProfilePage } from './pages/ProfilePage.jsx';
 
+const WorkspacePage = React.lazy(() => import('./pages/WorkspacePage.jsx')
+  .then(module => ({ default: module.WorkspacePage })));
+const AssistantPage = React.lazy(() => import('./pages/AssistantPage.jsx')
+  .then(module => ({ default: module.AssistantPage })));
+const LeadershipPage = React.lazy(() => import('./pages/LeadershipPage.jsx')
+  .then(module => ({ default: module.LeadershipPage })));
+const AttributionPage = React.lazy(() => import('./pages/AttributionPage.jsx')
+  .then(module => ({ default: module.AttributionPage })));
+const ProjectDnaPage = React.lazy(() => import('./pages/ProjectDnaPage.jsx')
+  .then(module => ({ default: module.ProjectDnaPage })));
+const PassportPage = React.lazy(() => import('./pages/PassportPage.jsx')
+  .then(module => ({ default: module.PassportPage })));
+
 const queryClient = new QueryClient();
 
 const ProtectedRoute = ({ children }) => {
@@ -33,7 +46,7 @@ const ProtectedRoute = ({ children }) => {
     return <Navigate to="/login" replace />;
   }
 
-  return children;
+  return <React.Fragment key={user._id}>{children}</React.Fragment>;
 };
 
 export const App = () => {
@@ -58,12 +71,18 @@ export const App = () => {
                   </ProtectedRoute>
                 }
               >
+                <Route path="workspace" element={<WorkspacePage />} />
+                <Route path="assistant" element={<AssistantPage />} />
                 <Route path="dashboard" element={<DashboardPage />} />
                 <Route path="tasks" element={<TaskBoardPage />} />
                 <Route path="evidence" element={<EvidencePage />} />
                 <Route path="evidence/new" element={<SubmitContributionPage />} />
                 <Route path="github" element={<GitHubActivityPage />} />
                 <Route path="faculty" element={<FacultyWorkspacePage />} />
+                <Route path="contributions" element={<AttributionPage />} />
+                <Route path="leadership" element={<LeadershipPage />} />
+                <Route path="dna" element={<ProjectDnaPage />} />
+                <Route path="passport" element={<PassportPage />} />
                 <Route path="profile" element={<ProfilePage />} />
               </Route>
 

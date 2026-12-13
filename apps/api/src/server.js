@@ -1,41 +1,61 @@
 import express from 'express';
+import { accountRouter } from './routes/accountRoutes.js';
+import { assistantRouter } from './routes/assistantRoutes.js';
+import { reportRouter } from './routes/reportRoutes.js';
 import cors from 'cors';
 import cookieParser from 'cookie-parser';
-import path from 'path';
-import { fileURLToPath } from 'url';
-import dotenv from 'dotenv';
+import { port, origin, testing, uploadPath } from './config/local.js';
+import { Evidence } from './models/Evidence.js';
+import { sessionIsCurrent } from './models/Session.js';
+import { projectAccess } from './services/authority.js';
 import { connectDB } from './config/db.js';
 import { authRouter } from './routes/authRoutes.js';
 import { projectRouter } from './routes/projectRoutes.js';
 import { notificationRouter } from './routes/notificationRoutes.js';
 import { githubRouter } from './routes/githubRoutes.js';
+import { leadershipRouter } from './routes/leadershipRoutes.js';
+import { attributionRouter } from './routes/attributionRoutes.js';
+import { dnaRouter } from './routes/dnaRoutes.js';
+import { passportRouter } from './routes/passportRoutes.js';
 import { getDashboardOverview } from './controllers/dashboardController.js';
 import { requireAuth } from './middleware/auth.js';
 
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
-
-// Standardized monorepo dotenv loading: root .env prioritized, fallback to local apps/api/.env
-dotenv.config({ path: path.resolve(__dirname, '../../../.env') });
-dotenv.config({ path: path.resolve(__dirname, '../.env') });
+import { open } from 'node:fs/promises';
+import { constants } from 'node:fs';
+import { join } from 'node:path';
+import mongoose from 'mongoose';
 
 const app = express();
-const PORT = process.env.PORT || 5001;
-
-// CORS setup
-const allowedOrigins = [process.env.CLIENT_URL || 'http://localhost:5173', 'http://127.0.0.1:5173'];
-app.use(
-  cors({
-    origin: (origin, callback) => {
-      if (!origin || allowedOrigins.includes(origin) || origin.startsWith('http://localhost:')) {
-        callback(null, true);
-      } else {
-        callback(new Error('Blocked by CORS'));
+app.disable('x-powered-by');
+app.use((req, res, next) => {
+  if (!testing) {
+    const started = performance.now();
+    res.once('finish', () => {
+      if (res.statusCode >= 500 || performance.now() - started > 1500) {
+        console.warn(JSON.stringify({ event: 'request_attention', method: req.method,
+          status: res.statusCode, durationMs: Math.round(performance.now() - started) }));
       }
-    },
-    credentials: true,
-  })
-);
+    });
+  }
+  if (req.path !== '/api/health') res.set('Cache-Control', 'private, no-store');
+  res.set({ 'Referrer-Policy': 'no-referrer',
+    'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'DENY' });
+  if (req.headers['sec-fetch-site'] === 'cross-site' ||
+      (!testing && !['GET', 'HEAD', 'OPTIONS'].includes(req.method) && req.path !== '/api/v1/github/webhook' &&
+       req.headers.origin !== origin)) return res.sendStatus(403);
+  next();
+});
+// Keep errors from origin and body middleware private as well as route responses.
+const dnaPath = '/api/v1/projects/:projectId/dna';
+
+app.use((req, res, next) => {
+  if (req.headers.origin && req.headers.origin !== origin) return res.sendStatus(403);
+  next();
+});
+app.use(cors({ origin, credentials: true }));
+
+// Allow full multilingual requirements, keeping the larger budget limited to approval.
+app.post(dnaPath, express.json({ limit: '256kb' }));
 
 app.use(
   express.json({
@@ -54,41 +74,93 @@ app.use(
 );
 app.use(cookieParser());
 
-// Static uploads directory
-app.use('/uploads', express.static(path.resolve(process.cwd(), 'uploads')));
+// Authorize the evidence before sending bytes.
+app.get('/uploads/:filename', requireAuth, async (req, res, next) => {
+  try {
+    const { filename } = req.params;
+    if (!/^[a-zA-Z0-9_-]+[.][a-zA-Z0-9]+$/.test(filename)) return res.sendStatus(404);
+    const evidence = await Evidence.findOne({ fileUrl: '/uploads/' + filename });
+    if (!evidence || !await projectAccess(evidence.project, req.user._id)) return res.sendStatus(404);
+    res.set({ 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff' });
+    const file = await open(join(uploadPath, filename), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
+      .catch(() => null);
+    if (!file) return res.sendStatus(404);
+    let info;
+    try {
+      info = await file.stat();
+      if (!info.isFile() || info.nlink !== 1 || info.size > 10 * 1024 * 1024 ||
+          !await sessionIsCurrent(req.sessionId, req.user._id) ||
+          !await projectAccess(evidence.project, req.user._id)) {
+        await file.close();
+        return res.sendStatus(404);
+      }
+    } catch (err) {
+      await file.close();
+      throw err;
+    }
+    res.set('Content-Security-Policy', "default-src 'none'; sandbox");
+    res.attachment(filename).set('Content-Length', String(info.size));
+    const stream = file.createReadStream();
+    res.once('close', () => stream.destroy());
+    stream.on('error', next).pipe(res);
+  } catch (error) {
+    next(error);
+  }
+});
+
+// Signed webhook fixtures run only in Vitest. No installation or sync.
+app.use(['/api/v1/github', '/api/v1/projects/:projectId/github'], (req, res, next) => {
+  const action = req.path.toLowerCase().split('/').filter(Boolean).at(-1);
+  if (['callback', 'sync', 'repositories'].includes(action)
+    || (!testing && !['status', 'activity', 'app-info'].includes(action))) {
+    return res.status(503).json({ error: 'GitHub is in local fixture mode.' });
+  }
+  next();
+});
 
 // Health check
 app.get('/api/health', (req, res) => {
   res.json({ status: 'ok', service: 'TeamProof API', timestamp: new Date() });
 });
 
+app.get('/api/ready', async (_req, res) => {
+  try {
+    if (mongoose.connection.readyState !== 1) throw new Error();
+    await mongoose.connection.db.command({ ping: 1 }, { timeoutMS: 1500 });
+    const { access } = await import('node:fs/promises');
+    await access(uploadPath, constants.R_OK | constants.W_OK);
+    return res.json({ ready: true });
+  } catch { return res.status(503).json({ ready: false }); }
+});
+
 // API Routes
 app.use('/api/v1/auth', authRouter);
+app.use('/api/v1/account', accountRouter);
+app.use('/api/v1/reports', reportRouter);
+app.use('/api/v1/projects/:projectId/assistant', assistantRouter);
+app.use('/api/v1/projects/:projectId/leadership', leadershipRouter);
+app.use('/api/v1/projects/:projectId/attributions', attributionRouter);
+app.use(dnaPath, dnaRouter);
 app.use('/api/v1/projects', projectRouter);
 app.use('/api/v1/notifications', notificationRouter);
 app.use('/api/v1/github', githubRouter);
+app.use('/api/v1/passport', passportRouter);
 app.get('/api/v1/dashboard/overview', requireAuth, getDashboardOverview);
 
 // Error handling middleware
 app.use((err, req, res, next) => {
-  console.error('[API Error]:', err?.message || err);
-  const status = err.status || 500;
-  res.status(status).json({ error: err.message || 'Internal Server Error' });
+  if (res.headersSent) return next(err);
+  const status = err.status || (err.name === 'MulterError' ? 400 : 500);
+  res.status(status).json({ error: status === 500 ? 'Internal server error' : 'Request rejected' });
 });
 
 export { app };
 
-if (process.env.NODE_ENV !== 'test') {
-  connectDB()
-    .then(() => {
-      app.listen(PORT, () => {
-        console.log(`[TeamProof Server] Running on http://localhost:${PORT}`);
-      });
-    })
-    .catch((err) => {
-      console.error('[TeamProof Server] Startup database connection warning:', err?.message || err);
-      app.listen(PORT, () => {
-        console.warn(`[TeamProof Server] Running on http://localhost:${PORT} (offline database mode)`);
-      });
-    });
+if (!testing) {
+  connectDB().then(() => {
+    app.listen(port, '127.0.0.1', () => console.log('V2 API ready on loopback.'));
+  }).catch(() => {
+    console.error('V2 database check failed. API stopped.');
+    process.exitCode = 1;
+  });
 }

@@ -1,48 +1,112 @@
 import React, { useState } from 'react';
 import { NavLink, Link } from 'react-router-dom';
 import {
-  ShieldCheck,
-  CheckCircle2,
-  GitBranch,
-  FileCheck2,
-  GraduationCap,
-  Sparkles,
-  ArrowRight,
-  Layers,
-  Users,
-  Zap,
-  Check,
-  Target,
-  BarChart3,
-  Clock,
-  AlertTriangle,
-  UploadCloud,
-  ListTodo,
-  HelpCircle,
-  X,
+  ShieldCheck, CheckCircle2, FileCheck2, GraduationCap, Sparkles, ArrowRight, Layers, Users,
+  HelpCircle, X, PenTool, Microscope, Code2, BookUser, LockKeyhole, GitBranch,
 } from 'lucide-react';
-import { useTheme } from '../context/ThemeContext.jsx';
+import { PassportMark } from '../components/PassportMark.jsx';
+import './landing.css';
 import { ThemeToggle } from '../components/ThemeToggle.jsx';
 
+const cases = [
+  { domain: 'Software', icon: Code2, title: 'Keyboard navigation', evidence: 'Focus order test log', role: 'Frontend developer', field: 'R-01' },
+  { domain: 'Research', icon: Microscope, title: 'Transit access study', evidence: 'Interview coding notes', role: 'Research analyst', field: 'R-02' },
+  { domain: 'Design', icon: PenTool, title: 'Wayfinding prototype', evidence: 'Usability walkthrough', role: 'Product designer', field: 'R-03' },
+];
+
+// Illustrative records stay separate from the authenticated Passport and never make API calls.
+function PassportStory() {
+  const [example, choose] = useState(cases[0]);
+  const Icon = example.icon;
+  return (
+    <div className="story">
+      <div className="story-cover" aria-live="polite" aria-atomic="false">
+        <PassportMark />
+        <div className="story-top"><ShieldCheck size={20} /> Contribution Passport</div>
+        <div className="story-id"><span>AM</span><div><strong>Aarav Mehta</strong><small>CampusConnect</small></div></div>
+        <div className="story-slip" key={example.domain}>
+          <div className="story-entry"><Icon /><div><strong>{example.title}</strong><small>{example.role}</small></div></div>
+          <div className="story-paper"><FileCheck2 size={15} /> {example.evidence} <em>DNA · {example.field}</em></div>
+          <div className="story-stamp"><CheckCircle2 size={16} /> Member confirmed</div>
+        </div>
+      </div>
+      <div className="story-picker" role="group" aria-label="Example Passport domain">
+        {cases.map(item => <button key={item.domain} aria-pressed={example === item} onClick={() => choose(item)}>{item.domain}</button>)}
+      </div>
+      <p>Interactive example · Synthetic data</p>
+    </div>
+  );
+}
+
+const steps = [
+  [Layers, 'Set the scope', 'Agree on requirements and responsibilities. The project leader approves a version of Project DNA.'],
+  [FileCheck2, 'Submit evidence', 'Connect a task to a test log, notebook revision or prototype. A reviewer can request changes.'],
+  [Sparkles, 'Ask a question', 'Find a cited requirement or use a draft review question to check what your evidence supports.'],
+  [Users, 'Confirm the work', 'Your leader records your role. Confirm or request a correction. Leaders need an independent reviewer for their own work.'],
+  [BookUser, 'Build your Passport', 'See your confirmed work across projects. Request permission to share a selected entry with an assigned evaluator.'],
+];
+
+function Workflow() {
+  const [current, select] = useState(0);
+  const [Icon, title, detail] = steps[current];
+  return (
+    <section id="workflow" className="tp-flow tp-reveal">
+      <div>
+        <p className="tp-kicker">The TeamProof workflow</p>
+        <h2>From project brief<br />to personal record.</h2>
+        <div className="tp-steps" role="group" aria-label="Workflow stages">
+          {steps.map(([, name], i) => (
+            <button key={name} onClick={() => select(i)} aria-pressed={current === i} aria-controls="tp-stage">
+              <span>0{i + 1}</span>{name}<ArrowRight size={17} />
+            </button>
+          ))}
+        </div>
+      </div>
+      <div id="tp-stage" className="tp-stage" aria-live="polite" aria-atomic="false">
+        <PassportMark />
+        <div key={title}>
+          <Icon size={30} />
+          <p className="tp-kicker">Step {current + 1} of {steps.length}</p>
+          <h3>{title}</h3><p>{detail}</p>
+        </div>
+        <button onClick={() => select((current + 1) % steps.length)}>
+          {current + 1 === steps.length ? 'Back to the start' : 'Next step'} <ArrowRight size={16} />
+        </button>
+      </div>
+    </section>
+  );
+}
+
 export const LandingPage = () => {
-  const { isDark } = useTheme();
+  const faq = React.useRef(null);
+  React.useEffect(() => {
+    if (!('IntersectionObserver' in window)) return;
+    const observer = new IntersectionObserver(entries => entries.forEach(({ target, isIntersecting }) => {
+      if (!isIntersecting) return;
+      target.classList.add('tp-arrive');
+      observer.unobserve(target);
+    }));
+    document.querySelectorAll('.tp-reveal').forEach(target => observer.observe(target));
+    return () => observer.disconnect();
+  }, []);
   const [activeNav, setActiveNav] = useState('Home');
-  const [faqModalOpen, setFaqModalOpen] = useState(false);
 
   const scrollToSection = (id, name) => {
     setActiveNav(name);
     if (id === 'home') {
-      window.scrollTo({ top: 0, behavior: 'smooth' });
+      window.scrollTo({ top: 0, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' });
       return;
     }
     const element = document.getElementById(id);
     if (element) {
-      element.scrollIntoView({ behavior: 'smooth' });
+      element.tabIndex = -1;
+      element.focus({ preventScroll: true });
+      element.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' });
     }
   };
 
   return (
-    <div className="min-h-screen bg-[#F7FAF8] dark:bg-[#111416] text-[#172B21] dark:text-[#F1F5F3] transition-colors duration-200 font-sans pt-20">
+    <div className="tp-home min-h-screen bg-[#F7FAF8] dark:bg-[#111416] text-[#172B21] dark:text-[#F1F5F3] transition-colors duration-200 font-sans pt-20">
       {/* 1. NAVBAR - Fixed permanently at top */}
       <nav className="h-20 bg-white/95 dark:bg-[#1B2022]/95 backdrop-blur-md border-b border-[#DFE9E1] dark:border-[#30383A] px-6 lg:px-12 flex items-center justify-between fixed top-0 left-0 right-0 z-50 transition-colors shadow-xs">
         {/* Brand Logo */}
@@ -61,7 +125,7 @@ export const LandingPage = () => {
         </Link>
 
         {/* Center Nav Links */}
-        <div className="hidden md:flex items-center gap-1.5 bg-[#EAF6EE] dark:bg-[#22292B] p-1.5 rounded-full border border-[#DFE9E1] dark:border-[#30383A]">
+        <div className="hidden xl:flex items-center gap-1.5 bg-[#EAF6EE] dark:bg-[#22292B] p-1.5 rounded-full border border-[#DFE9E1] dark:border-[#30383A]">
           {[
             { name: 'Home', id: 'home' },
             { name: 'Features', id: 'features' },
@@ -73,14 +137,14 @@ export const LandingPage = () => {
               key={item.name}
               onClick={() => {
                 if (item.id === 'faq') {
-                  setFaqModalOpen(true);
+                  faq.current.showModal();
                 } else {
                   scrollToSection(item.id, item.name);
                 }
               }}
               className={`px-4 py-1.5 rounded-full text-xs font-semibold transition-all ${
                 activeNav === item.name
-                  ? 'bg-[#15966A] dark:bg-[#35B982] text-white shadow-sm'
+                  ? 'bg-[#087254] dark:bg-[#087254] text-white shadow-sm'
                   : 'text-[#52665A] dark:text-[#A5AFAB] hover:text-[#15966A] dark:hover:text-[#35B982]'
               }`}
             >
@@ -104,7 +168,7 @@ export const LandingPage = () => {
 
           <NavLink
             to="/register"
-            className="hidden sm:inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#15966A] hover:bg-[#117A55] dark:bg-[#35B982] dark:hover:bg-[#4AC993] text-white text-xs font-bold shadow-md hover:shadow-lg transition transform hover:-translate-y-0.5"
+            className="hidden sm:inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#087254] hover:bg-[#075943] text-white text-xs font-bold shadow-md hover:shadow-lg transition transform hover:-translate-y-0.5"
           >
             <span>Get Started</span>
             <ArrowRight className="w-3.5 h-3.5" />
@@ -112,538 +176,43 @@ export const LandingPage = () => {
         </div>
       </nav>
 
-      {/* 2. HERO SECTION */}
-      <section
-        id="home"
-        className="relative pt-12 pb-20 px-6 lg:px-12 overflow-hidden bg-gradient-to-b from-[#D8F0E3]/60 via-[#F7FAF8] to-white dark:from-[#1B2022]/40 dark:via-[#111416] dark:to-[#111416]"
-      >
-        <div className="max-w-7xl mx-auto grid grid-cols-1 lg:grid-cols-12 gap-12 items-center">
-          {/* Left Hero Content */}
-          <div className="lg:col-span-6 space-y-6 text-left">
-            {/* Pill Tag */}
-            <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-[#EAF6EE] dark:bg-[#133827] border border-[#15966A]/25 dark:border-[#35B982]/30 text-[#15966A] dark:text-[#35B982] text-xs font-semibold shadow-sm">
-              <Sparkles className="w-3.5 h-3.5" />
-              <span>Evidence-Based Project Collaboration</span>
-            </div>
-
-            {/* Headline with Playful Underline Accent */}
-            <div className="relative">
-              <h1 className="text-4xl sm:text-5xl lg:text-6xl font-black tracking-tight text-[#172B21] dark:text-[#F1F5F3] leading-[1.12]">
-                Every contribution{' '}
-                <span className="relative inline-block text-[#15966A] dark:text-[#35B982]">
-                  deserves recognition.
-                  <svg
-                    className="absolute -bottom-2 left-0 w-full h-3.5 text-[#15966A] dark:text-[#35B982] opacity-90"
-                    viewBox="0 0 300 20"
-                    fill="none"
-                    xmlns="http://www.w3.org/2000/svg"
-                    preserveAspectRatio="none"
-                  >
-                    <path
-                      d="M2.5 14.5C50.5 4.5 120.5 18 165.5 10C210.5 2 260.5 15.5 297.5 7"
-                      stroke="currentColor"
-                      strokeWidth="5"
-                      strokeLinecap="round"
-                    />
-                  </svg>
-                </span>
-              </h1>
-            </div>
-
-            {/* Subtitle */}
-            <p className="text-base sm:text-lg text-[#52665A] dark:text-[#84948A] leading-relaxed max-w-xl">
-              A unified academic workspace connecting task planning, contribution evidence, GitHub activity, and transparent faculty evaluation.
-            </p>
-
-            {/* Single Get Started Button */}
-            <div className="pt-2">
-              <NavLink
-                to="/register"
-                className="inline-flex items-center justify-center gap-2.5 px-7 py-3.5 rounded-xl bg-[#15966A] hover:bg-[#117A55] dark:bg-[#35B982] dark:hover:bg-[#4AC993] text-white text-sm font-bold shadow-lg hover:shadow-xl transition transform hover:-translate-y-0.5"
-              >
-                <span>Get Started for Free</span>
-                <ArrowRight className="w-4 h-4" />
-              </NavLink>
-            </div>
-
-            {/* 3 Checklist Badges */}
-            <div className="flex flex-wrap items-center gap-5 sm:gap-7 pt-4 text-xs font-semibold text-[#172B21] dark:text-[#F1F5F3]">
-              <div className="flex items-center gap-2">
-                <Check className="w-4 h-4 text-[#15966A] dark:text-[#35B982] stroke-[3]" />
-                <span>Track Contributions</span>
-              </div>
-              <div className="flex items-center gap-2">
-                <Check className="w-4 h-4 text-[#15966A] dark:text-[#35B982] stroke-[3]" />
-                <span>Collaborate Transparently</span>
-              </div>
-              <div className="flex items-center gap-2">
-                <Check className="w-4 h-4 text-[#15966A] dark:text-[#35B982] stroke-[3]" />
-                <span>Faculty Ready</span>
+      <main>
+        <section id="home" className="tp-hero">
+          <div className="tp-hero-grid">
+            <div className="tp-intro">
+              <p className="tp-kicker"><BookUser size={16} /> Your contribution passport</p>
+              <h1>Team project.<br /><em>Your proof.</em></h1>
+              <p>Show what you built, researched or designed. Keep your evidence, your role and your team’s confirmation together in one private Passport.</p>
+              <div className="tp-cta">
+                <Link to="/register">Get started <ArrowRight size={18} /></Link>
+                <button onClick={() => scrollToSection('workflow', 'Workflow')}>See how it works</button>
               </div>
             </div>
+            <PassportStory />
           </div>
-
-          {/* Right Hero: Component-Based Interactive Dashboard Preview Card */}
-          <div className="lg:col-span-6 relative">
-            <div className="absolute -inset-4 bg-gradient-to-tr from-[#15966A]/20 to-[#35B982]/10 rounded-3xl blur-2xl -z-10"></div>
-
-            <div className="bg-white dark:bg-[#1B2022] rounded-2xl border border-[#DFE9E1] dark:border-[#30383A] shadow-2xl p-4 sm:p-5 transition-colors overflow-hidden">
-              <div className="flex flex-col sm:flex-row gap-4">
-                {/* Mini Preview Sidebar */}
-                <div className="hidden sm:flex flex-col justify-between w-48 bg-[#F2F8F4] dark:bg-[#111416] p-3 rounded-xl border border-[#DFE9E1] dark:border-[#30383A]">
-                  <div className="space-y-3">
-                    <div className="flex items-center gap-2 pb-2 border-b border-[#DFE9E1] dark:border-[#30383A]">
-                      <div className="w-6 h-6 rounded-md bg-[#15966A] dark:bg-[#35B982] flex items-center justify-center text-white">
-                        <ShieldCheck className="w-3.5 h-3.5" />
-                      </div>
-                      <span className="font-bold text-xs text-[#172B21] dark:text-[#F1F5F3]">TeamProof</span>
-                    </div>
-
-                    <div className="p-2 rounded-lg bg-[#EAF6EE] dark:bg-[#133827] border border-[#15966A]/20 dark:border-[#35B982]/30">
-                      <div className="text-[10px] font-bold text-[#15966A] dark:text-[#35B982]">CampusConnect</div>
-                      <div className="text-[9px] text-[#52665A] dark:text-[#858F8C]">Team Atlas • 3 members</div>
-                    </div>
-
-                    <div className="space-y-1 text-[11px] font-medium text-[#52665A] dark:text-[#858F8C]">
-                      <div className="px-2 py-1.5 rounded-md bg-[#15966A] dark:bg-[#35B982] text-white font-semibold flex items-center gap-2">
-                        <ListTodo className="w-3 h-3" />
-                        <span>Overview</span>
-                      </div>
-                      <div className="px-2 py-1 rounded-md hover:bg-[#EAF2EC] dark:hover:bg-[#22292B] flex items-center gap-2">
-                        <Layers className="w-3 h-3" />
-                        <span>Task Board</span>
-                      </div>
-                      <div className="px-2 py-1 rounded-md hover:bg-[#EAF2EC] dark:hover:bg-[#22292B] flex items-center gap-2">
-                        <FileCheck2 className="w-3 h-3" />
-                        <span>Evidence</span>
-                      </div>
-                      <div className="px-2 py-1 rounded-md hover:bg-[#EAF2EC] dark:hover:bg-[#22292B] flex items-center gap-2">
-                        <GitBranch className="w-3 h-3" />
-                        <span>GitHub</span>
-                      </div>
-                      <div className="px-2 py-1 rounded-md hover:bg-[#EAF2EC] dark:hover:bg-[#22292B] flex items-center gap-2">
-                        <GraduationCap className="w-3 h-3" />
-                        <span>Faculty Review</span>
-                      </div>
-                    </div>
-                  </div>
-
-                  <div className="pt-2 border-t border-[#DFE9E1] dark:border-[#30383A] flex items-center gap-2">
-                    <div className="w-6 h-6 rounded-full bg-[#15966A] dark:bg-[#35B982] text-white text-[9px] font-bold flex items-center justify-center">
-                      AM
-                    </div>
-                    <div className="text-[10px] leading-tight truncate">
-                      <div className="font-semibold text-[#172B21] dark:text-[#F1F5F3]">Aarav Mehta</div>
-                      <div className="text-[#52665A] dark:text-[#858F8C] text-[9px]">Student • Team Atlas</div>
-                    </div>
-                  </div>
-                </div>
-
-                {/* Mini Preview Main Workspace */}
-                <div className="flex-1 space-y-4">
-                  <div className="flex items-center justify-between pb-3 border-b border-[#DFE9E1] dark:border-[#30383A]">
-                    <div>
-                      <h4 className="text-xs font-bold text-[#172B21] dark:text-[#F1F5F3] flex items-center gap-1.5">
-                        <span>Good morning, Aarav</span>
-                        <span>👋</span>
-                      </h4>
-                      <p className="text-[10px] text-[#52665A] dark:text-[#858F8C]">
-                        Here's what's happening in CampusConnect.
-                      </p>
-                    </div>
-                    <div className="px-2.5 py-1 rounded-md bg-[#15966A] dark:bg-[#35B982] text-white text-[10px] font-semibold flex items-center gap-1 shadow-sm">
-                      <span>+ Add Contribution</span>
-                    </div>
-                  </div>
-
-                  {/* 4 Stats Cards */}
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-left">
-                    <div className="p-2.5 rounded-lg bg-[#F7FAF8] dark:bg-[#111416] border border-[#DFE9E1] dark:border-[#30383A]">
-                      <div className="flex items-center justify-between">
-                        <span className="text-[10px] text-[#52665A] dark:text-[#858F8C]">Total Tasks</span>
-                        <ListTodo className="w-3 h-3 text-[#15966A] dark:text-[#35B982]" />
-                      </div>
-                      <div className="text-sm font-bold text-[#172B21] dark:text-[#F1F5F3] mt-1">4</div>
-                    </div>
-
-                    <div className="p-2.5 rounded-lg bg-[#F7FAF8] dark:bg-[#111416] border border-[#DFE9E1] dark:border-[#30383A]">
-                      <div className="flex items-center justify-between">
-                        <span className="text-[10px] text-[#52665A] dark:text-[#858F8C]">Verified</span>
-                        <CheckCircle2 className="w-3 h-3 text-[#15966A] dark:text-[#35B982]" />
-                      </div>
-                      <div className="text-sm font-bold text-[#172B21] dark:text-[#F1F5F3] mt-1">3</div>
-                    </div>
-
-                    <div className="p-2.5 rounded-lg bg-[#F7FAF8] dark:bg-[#111416] border border-[#DFE9E1] dark:border-[#30383A]">
-                      <div className="flex items-center justify-between">
-                        <span className="text-[10px] text-[#52665A] dark:text-[#858F8C]">In Progress</span>
-                        <Clock className="w-3 h-3 text-[#3985CF] dark:text-[#71B2EC]" />
-                      </div>
-                      <div className="text-sm font-bold text-[#172B21] dark:text-[#F1F5F3] mt-1">1</div>
-                    </div>
-
-                    <div className="p-2.5 rounded-lg bg-[#F7FAF8] dark:bg-[#111416] border border-[#DFE9E1] dark:border-[#30383A]">
-                      <div className="flex items-center justify-between">
-                        <span className="text-[10px] text-[#52665A] dark:text-[#858F8C]">Pending</span>
-                        <Clock className="w-3 h-3 text-[#D69E36] dark:text-[#E7B95D]" />
-                      </div>
-                      <div className="text-sm font-bold text-[#172B21] dark:text-[#F1F5F3] mt-1">2</div>
-                    </div>
-                  </div>
-
-                  {/* 2 Bottom Widgets: Progress Gauge & Upcoming Deadlines */}
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    {/* Donut Progress Card */}
-                    <div className="p-3 rounded-lg bg-[#F7FAF8] dark:bg-[#111416] border border-[#DFE9E1] dark:border-[#30383A]">
-                      <span className="text-[10px] font-bold text-[#172B21] dark:text-[#F1F5F3] block mb-2">
-                        Contribution Progress
-                      </span>
-                      <div className="flex items-center justify-around gap-2">
-                        <div className="relative w-14 h-14 flex items-center justify-center">
-                          <svg className="w-full h-full -rotate-90" viewBox="0 0 36 36">
-                            <path
-                              className="text-[#DFE9E1] dark:text-[#30383A]"
-                              strokeWidth="3.5"
-                              stroke="currentColor"
-                              fill="none"
-                              d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831"
-                            />
-                            <path
-                              className="text-[#15966A] dark:text-[#35B982]"
-                              strokeDasharray="75, 100"
-                              strokeWidth="3.5"
-                              strokeLinecap="round"
-                              stroke="currentColor"
-                              fill="none"
-                              d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831"
-                            />
-                          </svg>
-                          <span className="absolute font-bold text-xs text-[#172B21] dark:text-[#F1F5F3]">
-                            75%
-                          </span>
-                        </div>
-                        <div className="text-[10px] space-y-1 text-[#52665A] dark:text-[#858F8C]">
-                          <div className="flex items-center gap-1.5">
-                            <span className="w-2 h-2 rounded-full bg-[#15966A] dark:bg-[#35B982]"></span>
-                            <span>3 of 4 tasks</span>
-                          </div>
-                          <div className="flex items-center gap-1.5">
-                            <span className="w-2 h-2 rounded-full bg-[#D69E36] dark:text-[#E7B95D]"></span>
-                            <span>Verified work</span>
-                          </div>
-                        </div>
-                      </div>
-                    </div>
-
-                    {/* Upcoming Deadlines Card */}
-                    <div className="p-3 rounded-lg bg-[#F7FAF8] dark:bg-[#111416] border border-[#DFE9E1] dark:border-[#30383A]">
-                      <div className="flex items-center justify-between mb-2">
-                        <span className="text-[10px] font-bold text-[#172B21] dark:text-[#F1F5F3]">
-                          Upcoming Deadlines
-                        </span>
-                        <span className="text-[9px] font-semibold text-[#15966A] dark:text-[#35B982]">
-                          View All
-                        </span>
-                      </div>
-                      <div className="space-y-1.5 text-[10px]">
-                        <div className="flex items-center gap-2 p-1 rounded bg-white dark:bg-[#1B2022] border border-[#DFE9E1] dark:border-[#30383A]">
-                          <AlertTriangle className="w-3 h-3 text-[#DC5555] dark:text-[#F07878] shrink-0" />
-                          <div className="min-w-0 flex-1 truncate">
-                            <div className="font-semibold text-[#172B21] dark:text-[#F1F5F3] truncate">
-                              Integration Test Task
-                            </div>
-                            <div className="text-[9px] text-[#84948A] dark:text-[#858F8C]">Due in 2 days</div>
-                          </div>
-                        </div>
-
-                        <div className="flex items-center gap-2 p-1 rounded bg-white dark:bg-[#1B2022] border border-[#DFE9E1] dark:border-[#30383A]">
-                          <Clock className="w-3 h-3 text-[#D69E36] dark:text-[#E7B95D] shrink-0" />
-                          <div className="min-w-0 flex-1 truncate">
-                            <div className="font-semibold text-[#172B21] dark:text-[#F1F5F3] truncate">
-                              Event listing layout
-                            </div>
-                            <div className="text-[9px] text-[#84948A] dark:text-[#858F8C]">Due in 5 days</div>
-                          </div>
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      {/* 3. HIGHLIGHTS / 4-FEATURE PILLARS BAR */}
-      <section id="features" className="py-12 bg-white dark:bg-[#1B2022] border-y border-[#DFE9E1] dark:border-[#30383A] px-6 lg:px-12 transition-colors">
-        <div className="max-w-7xl mx-auto grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
-          <div className="p-5 rounded-2xl bg-[#F7FAF8] dark:bg-[#111416] border border-[#DFE9E1] dark:border-[#30383A] flex items-start gap-4 transition hover:border-[#15966A] dark:hover:border-[#35B982]">
-            <div className="w-10 h-10 rounded-xl bg-[#EAF6EE] dark:bg-[#133827] text-[#15966A] dark:text-[#35B982] flex items-center justify-center shrink-0">
-              <GitBranch className="w-5 h-5" />
-            </div>
-            <div>
-              <h3 className="font-bold text-sm text-[#172B21] dark:text-[#F1F5F3]">Not Just Code</h3>
-              <p className="text-xs text-[#52665A] dark:text-[#858F8C] mt-1">
-                Track design, research, docs & more with multi-disciplinary evidence.
-              </p>
-            </div>
-          </div>
-
-          <div className="p-5 rounded-2xl bg-[#F7FAF8] dark:bg-[#111416] border border-[#DFE9E1] dark:border-[#30383A] flex items-start gap-4 transition hover:border-[#15966A] dark:hover:border-[#35B982]">
-            <div className="w-10 h-10 rounded-xl bg-[#D8F0E3] dark:bg-[#22292B] text-[#15966A] dark:text-[#35B982] flex items-center justify-center shrink-0">
-              <Users className="w-5 h-5" />
-            </div>
-            <div>
-              <h3 className="font-bold text-sm text-[#172B21] dark:text-[#F1F5F3]">Team Verified</h3>
-              <p className="text-xs text-[#52665A] dark:text-[#858F8C] mt-1">
-                Peer-reviewed contributions eliminate free-riding and ambiguity.
-              </p>
-            </div>
-          </div>
-
-          <div className="p-5 rounded-2xl bg-[#F7FAF8] dark:bg-[#111416] border border-[#DFE9E1] dark:border-[#30383A] flex items-start gap-4 transition hover:border-[#15966A] dark:hover:border-[#35B982]">
-            <div className="w-10 h-10 rounded-xl bg-[#EEF6FD] dark:bg-[#152C3F] text-[#3985CF] dark:text-[#71B2EC] flex items-center justify-center shrink-0">
-              <ShieldCheck className="w-5 h-5" />
-            </div>
-            <div>
-              <h3 className="font-bold text-sm text-[#172B21] dark:text-[#F1F5F3]">Faculty Ready</h3>
-              <p className="text-xs text-[#52665A] dark:text-[#858F8C] mt-1">
-                Structured, evidence-backed review gives professors true context.
-              </p>
-            </div>
-          </div>
-
-          <div className="p-5 rounded-2xl bg-[#F7FAF8] dark:bg-[#111416] border border-[#DFE9E1] dark:border-[#30383A] flex items-start gap-4 transition hover:border-[#15966A] dark:hover:border-[#35B982]">
-            <div className="w-10 h-10 rounded-xl bg-[#FEF7EC] dark:bg-[#332714] text-[#D69E36] dark:text-[#E7B95D] flex items-center justify-center shrink-0">
-              <Zap className="w-5 h-5" />
-            </div>
-            <div>
-              <h3 className="font-bold text-sm text-[#172B21] dark:text-[#F1F5F3]">Simple & Powerful</h3>
-              <p className="text-xs text-[#52665A] dark:text-[#858F8C] mt-1">
-                All in one academic workspace built specifically for universities.
-              </p>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      {/* 4. WORKFLOW SECTION (5-STEP PROCESS) */}
-      <section id="workflow" className="py-20 px-6 lg:px-12 max-w-7xl mx-auto text-center space-y-12">
-        <div>
-          <h2 className="text-3xl sm:text-4xl font-extrabold text-[#172B21] dark:text-[#F1F5F3] tracking-tight">
-            The{' '}
-            <span className="relative inline-block text-[#15966A] dark:text-[#35B982]">
-              TeamProof Workflow
-              <svg
-                className="absolute -bottom-1.5 left-0 w-full h-2.5 text-[#15966A] dark:text-[#35B982] opacity-90"
-                viewBox="0 0 200 15"
-                fill="none"
-                xmlns="http://www.w3.org/2000/svg"
-                preserveAspectRatio="none"
-              >
-                <path d="M2 10C40 3 100 13 140 7C170 3 195 8 198 6" stroke="currentColor" strokeWidth="4" strokeLinecap="round" />
-              </svg>
-            </span>
-          </h2>
-          <p className="text-sm sm:text-base text-[#52665A] dark:text-[#858F8C] mt-3 max-w-xl mx-auto">
-            A structured and transparent process from planning to assessment.
-          </p>
-        </div>
-
-        {/* 5-Step Cards Connected in Row */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4 lg:gap-3 items-stretch">
-          {/* Step 1 */}
-          <div className="p-5 rounded-2xl bg-white dark:bg-[#1B2022] border border-[#DFE9E1] dark:border-[#30383A] shadow-sm flex flex-col justify-between text-left hover:border-[#15966A] dark:hover:border-[#35B982] transition group">
-            <div>
-              <div className="w-10 h-10 rounded-xl bg-[#EAF6EE] dark:bg-[#133827] text-[#15966A] dark:text-[#35B982] flex items-center justify-center mb-4 group-hover:scale-110 transition-transform">
-                <ListTodo className="w-5 h-5" />
-              </div>
-              <h3 className="font-bold text-sm text-[#172B21] dark:text-[#F1F5F3] mb-1.5">
-                1. Plan & Assign
-              </h3>
-              <p className="text-xs text-[#52665A] dark:text-[#858F8C] leading-relaxed">
-                Create projects, organize milestones, and assign tasks with clear criteria.
-              </p>
-            </div>
-            <div className="pt-4 flex items-center justify-end text-[#15966A] dark:text-[#35B982]">
-              <ArrowRight className="w-4 h-4" />
-            </div>
-          </div>
-
-          {/* Step 2 */}
-          <div className="p-5 rounded-2xl bg-white dark:bg-[#1B2022] border border-[#DFE9E1] dark:border-[#30383A] shadow-sm flex flex-col justify-between text-left hover:border-[#15966A] dark:hover:border-[#35B982] transition group">
-            <div>
-              <div className="w-10 h-10 rounded-xl bg-[#EEF6FD] dark:bg-[#152C3F] text-[#3985CF] dark:text-[#71B2EC] flex items-center justify-center mb-4 group-hover:scale-110 transition-transform">
-                <UploadCloud className="w-5 h-5" />
-              </div>
-              <h3 className="font-bold text-sm text-[#172B21] dark:text-[#F1F5F3] mb-1.5">
-                2. Contribute
-              </h3>
-              <p className="text-xs text-[#52665A] dark:text-[#858F8C] leading-relaxed">
-                Submit evidence like code, designs, research, or documentation.
-              </p>
-            </div>
-            <div className="pt-4 flex items-center justify-end text-[#3985CF] dark:text-[#71B2EC]">
-              <ArrowRight className="w-4 h-4" />
-            </div>
-          </div>
-
-          {/* Step 3 */}
-          <div className="p-5 rounded-2xl bg-white dark:bg-[#1B2022] border border-[#DFE9E1] dark:border-[#30383A] shadow-sm flex flex-col justify-between text-left hover:border-[#15966A] dark:hover:border-[#35B982] transition group">
-            <div>
-              <div className="w-10 h-10 rounded-xl bg-[#FEF7EC] dark:bg-[#332714] text-[#D69E36] dark:text-[#E7B95D] flex items-center justify-center mb-4 group-hover:scale-110 transition-transform">
-                <Users className="w-5 h-5" />
-              </div>
-              <h3 className="font-bold text-sm text-[#172B21] dark:text-[#F1F5F3] mb-1.5">
-                3. Review
-              </h3>
-              <p className="text-xs text-[#52665A] dark:text-[#858F8C] leading-relaxed">
-                Get teammate verification to ensure genuine contributions.
-              </p>
-            </div>
-            <div className="pt-4 flex items-center justify-end text-[#D69E36] dark:text-[#E7B95D]">
-              <ArrowRight className="w-4 h-4" />
-            </div>
-          </div>
-
-          {/* Step 4 */}
-          <div className="p-5 rounded-2xl bg-white dark:bg-[#1B2022] border border-[#DFE9E1] dark:border-[#30383A] shadow-sm flex flex-col justify-between text-left hover:border-[#15966A] dark:hover:border-[#35B982] transition group">
-            <div>
-              <div className="w-10 h-10 rounded-xl bg-[#EAF6EE] dark:bg-[#133827] text-[#15966A] dark:text-[#35B982] flex items-center justify-center mb-4 group-hover:scale-110 transition-transform">
-                <Sparkles className="w-5 h-5" />
-              </div>
-              <h3 className="font-bold text-sm text-[#172B21] dark:text-[#F1F5F3] mb-1.5">
-                4. Summarize
-              </h3>
-              <p className="text-xs text-[#52665A] dark:text-[#858F8C] leading-relaxed">
-                Generate AI-assisted drafts that synthesize evidence and activity.
-              </p>
-            </div>
-            <div className="pt-4 flex items-center justify-end text-[#15966A] dark:text-[#35B982]">
-              <ArrowRight className="w-4 h-4" />
-            </div>
-          </div>
-
-          {/* Step 5 */}
-          <div className="p-5 rounded-2xl bg-white dark:bg-[#1B2022] border border-[#DFE9E1] dark:border-[#30383A] shadow-sm flex flex-col justify-between text-left hover:border-[#15966A] dark:hover:border-[#35B982] transition group">
-            <div>
-              <div className="w-10 h-10 rounded-xl bg-[#D8F0E3] dark:bg-[#22292B] text-[#15966A] dark:text-[#35B982] flex items-center justify-center mb-4 group-hover:scale-110 transition-transform">
-                <GraduationCap className="w-5 h-5" />
-              </div>
-              <h3 className="font-bold text-sm text-[#172B21] dark:text-[#F1F5F3] mb-1.5">
-                5. Assess
-              </h3>
-              <p className="text-xs text-[#52665A] dark:text-[#858F8C] leading-relaxed">
-                Faculty reviews the team's work with complete context.
-              </p>
-            </div>
-            <div className="pt-4 flex items-center justify-end text-[#15966A] dark:text-[#35B982]">
-              <CheckCircle2 className="w-4 h-4" />
-            </div>
-          </div>
-        </div>
-      </section>
-
-      {/* 5. "WHY CHOOSE TEAMPROOF?" SECTION */}
-      <section id="why-teamproof" className="py-20 bg-white dark:bg-[#1B2022] border-y border-[#DFE9E1] dark:border-[#30383A] px-6 lg:px-12 transition-colors">
-        <div className="max-w-7xl mx-auto grid grid-cols-1 lg:grid-cols-12 gap-12 items-center">
-          {/* Left: Visual Academic Illustration */}
-          <div className="lg:col-span-5 flex justify-center">
-            <div className="relative w-full max-w-md p-8 rounded-3xl bg-gradient-to-tr from-[#EAF6EE] via-[#F2F8F4] to-[#F7FAF8] dark:from-[#1B2022] dark:via-[#1B2022] dark:to-[#111416] border border-[#DFE9E1] dark:border-[#30383A] shadow-lg flex flex-col items-center text-center">
-              <div className="w-20 h-20 rounded-2xl bg-[#15966A] dark:bg-[#35B982] flex items-center justify-center text-white shadow-xl mb-6">
-                <GraduationCap className="w-10 h-10" />
-              </div>
-
-              <div className="w-full bg-white dark:bg-[#1B2022] p-4 rounded-2xl border border-[#DFE9E1] dark:border-[#30383A] shadow-sm space-y-2.5 text-left mb-4">
-                <div className="flex items-center justify-between text-xs font-bold text-[#172B21] dark:text-[#F1F5F3]">
-                  <span>Faculty Assessment Ledger</span>
-                  <span className="text-[#15966A] dark:text-[#35B982] text-[10px] bg-[#EAF6EE] dark:bg-[#133827] px-2 py-0.5 rounded-full">
-                    Verified
-                  </span>
-                </div>
-                <div className="flex items-center gap-2 text-xs text-[#52665A] dark:text-[#858F8C]">
-                  <CheckCircle2 className="w-4 h-4 text-[#15966A] dark:text-[#35B982]" />
-                  <span>Individual contribution weighted</span>
-                </div>
-                <div className="flex items-center gap-2 text-xs text-[#52665A] dark:text-[#858F8C]">
-                  <CheckCircle2 className="w-4 h-4 text-[#15966A] dark:text-[#35B982]" />
-                  <span>Peer verification cross-checked</span>
-                </div>
-              </div>
-
-              <span className="text-xs font-semibold text-[#15966A] dark:text-[#35B982]">
-                Built for Human Academic Judgment
-              </span>
-            </div>
-          </div>
-
-          {/* Right: 2x2 Feature Grid */}
-          <div className="lg:col-span-7 space-y-8">
-            <div>
-              <h2 className="text-3xl sm:text-4xl font-extrabold text-[#172B21] dark:text-[#F1F5F3] tracking-tight">
-                Why Choose TeamProof?
-              </h2>
-              <p className="text-sm text-[#52665A] dark:text-[#858F8C] mt-2">
-                Designed to bridge the gap between team collaboration and fair grading.
-              </p>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-6">
-              <div className="flex items-start gap-4">
-                <div className="w-10 h-10 rounded-xl bg-[#EAF6EE] dark:bg-[#133827] text-[#15966A] dark:text-[#35B982] flex items-center justify-center shrink-0">
-                  <Target className="w-5 h-5" />
-                </div>
-                <div>
-                  <h3 className="font-bold text-sm text-[#172B21] dark:text-[#F1F5F3]">Fair & Transparent</h3>
-                  <p className="text-xs text-[#52665A] dark:text-[#858F8C] mt-1">
-                    Recognize individual effort accurately across every milestone.
-                  </p>
-                </div>
-              </div>
-
-              <div className="flex items-start gap-4">
-                <div className="w-10 h-10 rounded-xl bg-[#EAF6EE] dark:bg-[#133827] text-[#15966A] dark:text-[#35B982] flex items-center justify-center shrink-0">
-                  <BarChart3 className="w-5 h-5" />
-                </div>
-                <div>
-                  <h3 className="font-bold text-sm text-[#172B21] dark:text-[#F1F5F3]">Evidence-Driven</h3>
-                  <p className="text-xs text-[#52665A] dark:text-[#858F8C] mt-1">
-                    Backed by verifiable code, architectural designs, and research files.
-                  </p>
-                </div>
-              </div>
-
-              <div className="flex items-start gap-4">
-                <div className="w-10 h-10 rounded-xl bg-[#EAF6EE] dark:bg-[#133827] text-[#15966A] dark:text-[#35B982] flex items-center justify-center shrink-0">
-                  <Layers className="w-5 h-5" />
-                </div>
-                <div>
-                  <h3 className="font-bold text-sm text-[#172B21] dark:text-[#F1F5F3]">
-                    Multi-Disciplinary Support
-                  </h3>
-                  <p className="text-xs text-[#52665A] dark:text-[#858F8C] mt-1">
-                    Works seamlessly for code, design, research, testing, and more.
-                  </p>
-                </div>
-              </div>
-
-              <div className="flex items-start gap-4">
-                <div className="w-10 h-10 rounded-xl bg-[#EAF6EE] dark:bg-[#133827] text-[#15966A] dark:text-[#35B982] flex items-center justify-center shrink-0">
-                  <ShieldCheck className="w-5 h-5" />
-                </div>
-                <div>
-                  <h3 className="font-bold text-sm text-[#172B21] dark:text-[#F1F5F3]">Academic Trust</h3>
-                  <p className="text-xs text-[#52665A] dark:text-[#858F8C] mt-1">
-                    Designed for student teams, course coordinators, and faculty reviewers.
-                  </p>
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
-      </section>
-
+        </section>
+        <section id="features" className="tp-features tp-reveal" aria-label="Features">
+          {[
+            [GitBranch, 'Project DNA', 'Trace a contribution to the exact requirement your team approved.'],
+            [FileCheck2, 'Evidence history', 'Keep the original review status alongside each submission.'],
+            [GraduationCap, 'Human assessment', 'Evaluators choose the criteria, weights and scores.'],
+            [LockKeyhole, 'Private by default', 'Share one entry with project approval. Withdraw access at any time.'],
+          ].map(([Icon, title, description]) => (
+            <article key={title}><Icon size={22} /><h2>{title}</h2><p>{description}</p></article>
+          ))}
+        </section>
+        <Workflow />
+        <section id="why-teamproof" className="tp-why tp-reveal">
+          <div><p className="tp-kicker">Why TeamProof</p><h2>What counts as evidence?</h2></div>
+          {[
+            [Code2, 'Software', 'A failing test, the change that fixes it and the passing result. A commit count alone says little about the work.'],
+            [Microscope, 'Research', 'A dated methodology change, a notebook revision and a note about what the results cannot establish.'],
+            [PenTool, 'Design', 'A prototype, the feedback that shaped it and a record of what changed in the next iteration.'],
+          ].map(([Icon, title, text]) => (
+            <article key={title}><Icon size={23} /><h3>{title}</h3><p>{text}</p></article>
+          ))}
+        </section>
+      </main>
       {/* 6. FINAL CALL TO ACTION (CTA) BANNER */}
       <section className="py-16 px-6 lg:px-12 max-w-7xl mx-auto">
         <div className="rounded-3xl bg-gradient-to-r from-[#15966A] via-[#117A55] to-[#0D6848] text-white p-8 sm:p-14 shadow-2xl flex flex-col md:flex-row items-center justify-between gap-8 text-center md:text-left relative overflow-hidden">
@@ -651,10 +220,10 @@ export const LandingPage = () => {
 
           <div className="space-y-2 max-w-2xl relative z-10">
             <h2 className="text-2xl sm:text-4xl font-extrabold tracking-tight">
-              Start managing your academic projects the right way.
+              Start your Contribution Passport.
             </h2>
             <p className="text-sm sm:text-base text-[#D8F0E3]">
-              Collaborate, contribute, and get the recognition you deserve.
+              Create a profile, then connect your first project.
             </p>
           </div>
 
@@ -662,7 +231,7 @@ export const LandingPage = () => {
             to="/register"
             className="px-6 py-3.5 rounded-xl bg-white text-[#15966A] hover:bg-[#F2F8F4] text-xs sm:text-sm font-bold shadow-lg hover:shadow-xl transition transform hover:scale-105 shrink-0 inline-flex items-center gap-2 relative z-10"
           >
-            <span>Create Free Account</span>
+            <span>Create account</span>
             <ArrowRight className="w-4 h-4" />
           </NavLink>
         </div>
@@ -698,7 +267,7 @@ export const LandingPage = () => {
             <button onClick={() => scrollToSection('why-teamproof', 'Why TeamProof')} className="hover:text-[#15966A] dark:hover:text-[#35B982] transition">
               Why TeamProof
             </button>
-            <button onClick={() => setFaqModalOpen(true)} className="hover:text-[#15966A] dark:hover:text-[#35B982] transition">
+            <button onClick={() => faq.current.showModal()} className="hover:text-[#15966A] dark:hover:text-[#35B982] transition">
               FAQ
             </button>
           </div>
@@ -710,8 +279,7 @@ export const LandingPage = () => {
       </footer>
 
       {/* FAQ MODAL */}
-      {faqModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm animate-in fade-in">
+      <dialog ref={faq} aria-label="Frequently Asked Questions" className="tp-faq">
           <div className="bg-white dark:bg-[#1B2022] rounded-2xl max-w-xl w-full p-6 shadow-2xl border border-[#DFE9E1] dark:border-[#30383A] max-h-[85vh] overflow-y-auto">
             <div className="flex items-center justify-between pb-4 border-b border-[#DFE9E1] dark:border-[#30383A]">
               <div className="flex items-center gap-2">
@@ -721,7 +289,7 @@ export const LandingPage = () => {
                 </h3>
               </div>
               <button
-                onClick={() => setFaqModalOpen(false)}
+                aria-label="Close FAQ" onClick={() => faq.current.close()}
                 className="text-[#84948A] hover:text-[#172B21] dark:text-[#858F8C] dark:hover:text-[#F1F5F3] p-1"
               >
                 <X className="w-5 h-5" />
@@ -734,7 +302,7 @@ export const LandingPage = () => {
                   Does TeamProof automatically compute student grades?
                 </h4>
                 <p className="text-[#52665A] dark:text-[#858F8C] leading-relaxed">
-                  No. TeamProof strictly adheres to the core principle of supporting human academic judgment. It organizes verified work, files, and Git events into transparent evidence trails, but never replaces the professor's grading evaluation.
+                  Evaluators enter their own scores. TeamProof calculates the weighted average once all applicable categories have been assessed.
                 </p>
               </div>
 
@@ -752,7 +320,7 @@ export const LandingPage = () => {
                   What types of contributions can be submitted?
                 </h4>
                 <p className="text-[#52665A] dark:text-[#858F8C] leading-relaxed">
-                  TeamProof values non-code contributions equally with code development. Submissions can include System Architecture, Research Documents, Testing & QA reports, Figma UI/UX designs, and GitHub pull requests.
+                  You can document code, tests, research notes or design revisions. Your project leader records your role separately from the evidence review.
                 </p>
               </div>
 
@@ -768,15 +336,14 @@ export const LandingPage = () => {
 
             <div className="mt-6 pt-4 border-t border-[#DFE9E1] dark:border-[#30383A] flex justify-end">
               <button
-                onClick={() => setFaqModalOpen(false)}
+                onClick={() => faq.current.close()}
                 className="px-4 py-2 rounded-lg bg-[#15966A] hover:bg-[#117A55] dark:bg-[#35B982] dark:hover:bg-[#4AC993] text-white text-xs font-semibold"
               >
                 Close
               </button>
             </div>
           </div>
-        </div>
-      )}
+      </dialog>
     </div>
   );
 };

@@ -82,3 +82,36 @@ body {
 .dark ::-webkit-scrollbar-thumb:hover {
   background: rgba(53, 185, 130, 0.6);
 }
+
+/* Shared keyboard and motion vocabulary. Preserve the user's reduced-motion setting. */
+:root { --tp-ease:cubic-bezier(.2,.8,.22,1); }
+:where(button, a, input, select, textarea, summary, [tabindex]):focus-visible {
+  outline: 3px solid #ad6711; outline-offset: 3px;
+}
+.dark :where(button, a, input, select, textarea, summary, [tabindex]):focus-visible {
+  outline-color: #f2c575;
+}
+.tp-shell { height:100dvh; }
+.tp-shell aside nav a { transition:background-color .18s,color .18s; }
+.tp-shell aside nav a svg { transition:transform .2s var(--tp-ease); }
+.tp-shell header button { min-height:2.45rem; }
+@media(max-width:520px){
+  .tp-shell header button[aria-label="Toggle light and dark theme"] svg { display:none; }
+  .tp-shell header button[aria-label="Toggle light and dark theme"] { padding-inline:.15rem; }
+}
+@keyframes tp-rise { from { opacity:0; transform:translateY(12px); } }
+@media(prefers-reduced-motion:no-preference) {
+  .tp-shell aside nav a:hover svg { transform:translateX(2px); }
+  .tp-shell button:not(:disabled):active { scale:.985; }
+  .tp-shell :is(dialog[open], .pp-panel, .pp-cover,.tp-metrics>div, .tp-boards>div,
+    .ev-snapshot, .ev-row, .share-panel, .pp-row, details[open]>p) {
+    animation:tp-rise .285s var(--tp-ease) backwards;
+  }
+  .tp-shell :is(.tp-metrics>div,.pp-row):nth-child(2) { animation-delay:.045s; }
+  .tp-shell :is(.tp-metrics>div,.pp-row):nth-child(3) { animation-delay:.09s; }
+  .tp-shell .tp-boards>div { animation-delay:.12s; }
+}
+@media(prefers-reduced-motion:reduce) {
+  *,*::before,*::after { animation:none!important; transition:none!important; scroll-behavior:auto!important; }
+  .tp-home :is(article,.tp-cta a,.tp-cta button,.tp-stage button):hover { transform:none; }
+}

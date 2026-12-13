@@ -1,6 +1,8 @@
+import { createWorkspace, reserveChange, releaseChange } from '../services/projectMembershipRecovery.js';
+import { sessionIsCurrent } from '../models/Session.js';
+import { effectiveRole } from '../services/authority.js';
 import { Project } from '../models/Project.js';
 import { Membership } from '../models/Membership.js';
-import { Activity } from '../models/Activity.js';
 import { User } from '../models/User.js';
 import { createProjectSchema, updateProjectSchema } from '../validators/schemas.js';
 
@@ -20,41 +22,15 @@ export async function listProjects(req, res) {
 }
 
 export async function createProject(req, res) {
+  const parsed = createProjectSchema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: parsed.error.issues[0].message });
   try {
-    const parse = createProjectSchema.safeParse(req.body);
-    if (!parse.success) {
-      res.status(400).json({ error: parse.error.errors[0].message });
-      return;
-    }
-
-    const { title, description, category, startDate, endDate } = parse.data;
-    const project = await Project.create({
-      title,
-      description,
-      category,
-      owner: req.user._id,
-      startDate: startDate ? new Date(startDate) : undefined,
-      endDate: endDate ? new Date(endDate) : undefined,
-    });
-
-    // Create owner membership
-    await Membership.create({
-      project: project._id,
-      user: req.user._id,
-      role: 'owner',
-      status: 'active',
-    });
-
-    await Activity.create({
-      project: project._id,
-      user: req.user._id,
-      action: 'project_created',
-      description: `${req.user.name} created project ${project.title}.`,
-    });
-
-    res.status(201).json({ project });
-  } catch (err) {
-    res.status(500).json({ error: 'Failed to create project' });
+    const result = await createWorkspace(req.user, parsed.data, req.get('Idempotency-Key'));
+    if (result.error) return res.status(result.status).json({ error: result.error });
+    if (!await sessionIsCurrent(req.sessionId, req.user._id)) return res.sendStatus(401);
+    return res.status(result.status).json({ project: result.project });
+  } catch {
+    return res.status(503).json({ error: 'Could not confirm project creation. Refresh your projects before retrying.' });
   }
 }
 
@@ -78,11 +54,11 @@ export async function updateProject(req, res) {
     const { projectId } = req.params;
     const parse = updateProjectSchema.safeParse(req.body);
     if (!parse.success) {
-      res.status(400).json({ error: parse.error.errors[0].message });
+      res.status(400).json({ error: parse.error.issues[0].message });
       return;
     }
 
-    const updated = await Project.findByIdAndUpdate(projectId, parse.data, { new: true });
+    const updated = await Project.findByIdAndUpdate(projectId, parse.data, { returnDocument: 'after' });
     res.json({ project: updated });
   } catch (err) {
     res.status(500).json({ error: 'Failed to update project' });
@@ -96,7 +72,9 @@ export async function getProjectMembers(req, res) {
       .populate('user', 'name email avatar role')
       .sort({ joinedAt: 1 });
 
-    res.json({ members });
+    res.json({ members: members.map(row => ({
+      ...row.toObject(), role: effectiveRole(req.projectAuthority, row),
+    })) });
   } catch (err) {
     res.status(500).json({ error: 'Failed to get members' });
   }
@@ -107,34 +85,46 @@ export async function addProjectMember(req, res) {
     const { projectId } = req.params;
     const { email, role = 'member' } = req.body;
 
-    const targetUser = await User.findOne({ email });
+    if (typeof email !== 'string' || !['member', 'faculty_reviewer'].includes(role)) {
+      return res.status(400).json({ error: 'Invalid member email or role' });
+    }
+    const targetUser = await User.findOne({ email, closedAt: { $exists: false } });
     if (!targetUser) {
       res.status(404).json({ error: `User with email ${email} not registered in TeamProof.` });
       return;
     }
 
+    if (role === 'faculty_reviewer' && targetUser.role !== 'faculty') {
+      return res.status(403).json({ error: 'Reviewer requires an authorized faculty account' });
+    }
     const existing = await Membership.findOne({ project: projectId, user: targetUser._id });
     if (existing) {
       if (existing.status === 'active') {
         res.status(409).json({ error: 'User is already an active member of this project.' });
         return;
       }
+      if (await Project.exists({ _id: projectId, 'leadership.pending.membership': existing._id })) {
+        return res.status(409).json({ error: 'Cancel the outstanding leadership offer before reactivation.' });
+      }
+    }
+    const command = await Project.findById(projectId).select('+commandHolder').lean();
+    if (!command?.commandHolder) return res.sendStatus(409);
+    const claim = await reserveChange(targetUser, {
+      kind: 'join', project: projectId.toLowerCase(), actor: req.user.id, role, holder: command.commandHolder,
+    });
+    if (!claim) return res.sendStatus(409);
+    // One membership write. Leave an uncertain result reserved for offline inspection.
+    if (existing) {
       existing.status = 'active';
       existing.role = role;
       await existing.save();
-      res.json({ message: 'User re-activated in project', membership: existing });
-      return;
+      await releaseChange(targetUser._id, claim);
+      return res.json({ message: 'User re-activated in project', membership: existing });
     }
-
-    const membership = await Membership.create({
-      project: projectId,
-      user: targetUser._id,
-      role,
-      status: 'active',
-    });
-
+    const membership = await Membership.create({ project: projectId, user: targetUser._id, role, status: 'active' });
+    await releaseChange(targetUser._id, claim);
     res.status(201).json({ membership });
-  } catch (err) {
-    res.status(500).json({ error: 'Failed to add project member' });
+  } catch {
+    res.status(503).json({ error: 'Could not confirm the membership change. Refresh the roster.' });
   }
 }

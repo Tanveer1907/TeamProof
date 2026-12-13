@@ -1,7 +1,7 @@
+import { cookieName } from '../config/local.js';
 import { Session } from '../models/Session.js';
 import { User } from '../models/User.js';
-import { Membership } from '../models/Membership.js';
-import { Project } from '../models/Project.js';
+import { projectAccess, projectCommand } from '../services/authority.js';
 
 /**
  * Enforces authentication strictly based on secure HTTP-only cookies.
@@ -9,23 +9,23 @@ import { Project } from '../models/Project.js';
  */
 export async function requireAuth(req, res, next) {
   try {
-    const sessionId = req.cookies?.teamproof_session;
-    if (!sessionId) {
+    const sessionId = req.cookies?.[cookieName];
+    if (typeof sessionId !== 'string' || !/^[a-f0-9]{64}$/.test(sessionId)) {
       res.status(401).json({ error: 'Authentication required. Please log in.' });
       return;
     }
 
     const session = await Session.findOne({ sessionId });
-    if (!session || session.expiresAt < new Date()) {
+    if (!session || session.expiresAt <= new Date()) {
       if (session) await Session.deleteOne({ _id: session._id });
-      res.clearCookie('teamproof_session', { path: '/' });
+      res.clearCookie(cookieName, { path: '/' });
       res.status(401).json({ error: 'Session expired or invalid. Please log in again.' });
       return;
     }
 
-    const user = await User.findById(session.user);
-    if (!user) {
-      res.status(401).json({ error: 'User associated with session not found.' });
+    const user = await User.findOne({ _id: session.user, closedAt: { $exists: false } }).select('+sessionVersion');
+    if (!user || session.sessionVersion !== (user.sessionVersion ?? 0)) {
+      res.status(401).json({ error: 'Session expired or invalid. Please log in again.' });
       return;
     }
 
@@ -33,7 +33,7 @@ export async function requireAuth(req, res, next) {
     req.sessionId = sessionId;
     next();
   } catch (err) {
-    console.error('requireAuth error:', err);
+    console.error('requireAuth error:');
     res.status(500).json({ error: 'Internal authentication error' });
   }
 }
@@ -41,47 +41,44 @@ export async function requireAuth(req, res, next) {
 /**
  * Enforces project-level authorization based on active project memberships and permitted roles.
  */
-export function requireProjectMember(allowedRoles) {
-  return async (req, res, next) => {
-    try {
-      if (!req.user) {
-        res.status(401).json({ error: 'Authentication required' });
-        return;
-      }
-
-      const { projectId } = req.params;
-      if (!projectId) {
-        res.status(400).json({ error: 'Project ID is required in URL' });
-        return;
-      }
-
-      let membership = await Membership.findOne({
-        project: projectId,
-        user: req.user._id,
-        status: 'active',
-      });
-
-      if (!membership) {
-        // Fallback: Check if the user is the owner of the project
-        const project = await Project.findById(projectId);
-        if (project && String(project.owner) === String(req.user._id)) {
-          membership = { project: projectId, user: req.user._id, role: 'owner', status: 'active' };
-        } else {
-          res.status(403).json({ error: 'You are not an authorized member of this project.' });
-          return;
-        }
-      }
-
-      if (allowedRoles && allowedRoles.length > 0 && !allowedRoles.includes(membership.role)) {
-        res.status(403).json({ error: `Permission denied. Requires one of: ${allowedRoles.join(', ')}` });
-        return;
-      }
-
-      req.projectMembership = membership;
-      next();
-    } catch (err) {
-      console.error('requireProjectMember error:', err);
-      res.status(500).json({ error: 'Authorization error' });
-    }
-  };
+async function authorize(req, res, roles, proceed) {
+  if (!req.user) return res.status(401).json({ error: 'Authentication required' });
+  const { projectId } = req.params;
+  if (!/^[a-f0-9]{24}$/i.test(projectId)) return res.status(400).json({ error: 'Invalid project ID' });
+  const access = await projectAccess(projectId, req.user._id);
+  if (!access) return res.status(403).json({ error: 'You are not an authorized member of this project.' });
+  if (roles?.length && !roles.includes(access.membership.role)) {
+    return res.status(403).json({ error: `Permission denied. Requires one of: ${roles.join(', ')}` });
+  }
+  req.projectMembership = access.membership;
+  req.projectAuthority = access.project;
+  return proceed();
 }
+
+export function requireProjectMember(allowedRoles) {
+  return (req, res, next) => authorize(req, res, allowedRoles, next).catch(next);
+}
+
+// Admission may predate contention, a logout, a role change or an upload.
+// Refresh both the session and actor before each command's authorization.
+export function authenticatedCommand(req, operation) {
+  const actor = req.user._id;
+  return projectCommand(req.params.projectId, async () => {
+    const [valid, current] = await Promise.all([
+      Session.findOne({ sessionId: req.sessionId, user: actor, expiresAt: { $gt: new Date() } }),
+      User.findOne({ _id: actor, closedAt: { $exists: false } }).select('+sessionVersion'),
+    ]);
+    if (!valid || !current || valid.sessionVersion !== (current.sessionVersion ?? 0) || req.aborted || req.socket.destroyed) {
+      throw Object.assign(new Error('Session unavailable'), { status: 401 });
+    }
+    req.user = current;
+    return operation();
+  }, actor);
+}
+
+export function memberCommand(controller, roles) {
+  return (req, res, next) => authenticatedCommand(req, () =>
+    authorize(req, res, roles, () => controller(req, res, next))).catch(next);
+}
+
+export const ownerCommand = controller => memberCommand(controller, ['owner']);

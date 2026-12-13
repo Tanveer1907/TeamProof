@@ -1,3 +1,5 @@
+import { binding, ingestFixture, login } from '../services/githubFixtures.js';
+import { Membership } from '../models/Membership.js';
 import { Project } from '../models/Project.js';
 import { GitHubActivity } from '../models/GitHubActivity.js';
 import { GitHubInstallation } from '../models/GitHubInstallation.js';
@@ -10,7 +12,6 @@ import {
   getAppInstallUrl,
   listInstallationRepositories,
   verifyWebhookSignature,
-  findMappedContributor,
   syncRepositoryActivities,
 } from '../services/githubService.js';
 
@@ -81,43 +82,26 @@ export async function handleGitHubCallback(req, res) {
 
     res.redirect(targetUrl);
   } catch (err) {
-    console.error('Error in handleGitHubCallback:', err);
+    console.error('Error in handleGitHubCallback:');
     res.status(500).json({ error: err.message || 'Failed to process GitHub installation callback' });
   }
 }
 
-/**
- * Gets real GitHub connection status for a project.
- */
+// The connection flag describes an isolated test binding only.
 export async function getGitHubStatus(req, res) {
   try {
-    const { projectId } = req.params;
-    const project = await Project.findById(projectId).populate('githubContributorMappings.user', 'name email avatar role');
-
-    if (!project) {
-      res.status(404).json({ error: 'Project not found.' });
-      return;
-    }
-
+    const project = await Project.findById(req.params.projectId).select('githubConnection').lean();
+    if (!project) return res.status(404).json({ error: 'Project unavailable' });
     const conn = project.githubConnection;
-    const isConnected = Boolean(conn && conn.fullName);
-
+    const connected = binding.safeParse(conn).success;
     res.json({
-      connected: isConnected,
-      repository: isConnected ? conn?.fullName : null,
-      owner: conn?.owner || null,
-      name: conn?.name || null,
-      branch: conn?.defaultBranch || null,
-      htmlUrl: conn?.htmlUrl || null,
-      connectedAt: conn?.connectedAt || null,
-      installationId: conn?.installationId || null,
-      contributorMappings: project.githubContributorMappings || [],
-      isConfigured: isGitHubAppConfigured(),
-      installUrl: getAppInstallUrl(JSON.stringify({ projectId })),
+      connected, fixture: true, verified: false,
+      repository: connected ? conn.fullName : null,
+      branch: connected ? conn.defaultBranch ?? null : null,
+      isConfigured: false, installUrl: null,
     });
-  } catch (err) {
-    console.error('Error in getGitHubStatus:', err);
-    res.status(500).json({ error: 'Failed to retrieve GitHub connection status.' });
+  } catch {
+    res.status(500).json({ error: 'Failed to retrieve GitHub fixture status.' });
   }
 }
 
@@ -162,72 +146,32 @@ export async function listAvailableRepositories(req, res) {
       repositories,
     });
   } catch (err) {
-    console.error('Error in listAvailableRepositories:', err);
+    console.error('Error in listAvailableRepositories:');
     res.status(500).json({ error: err.message || 'Failed to list GitHub repositories.' });
   }
 }
 
-/**
- * Connects a selected repository to the project.
- * Restricted to project owner or faculty reviewer.
- */
+// Local fixture metadata only. Never invoke token creation or synchronization.
 export async function connectRepository(req, res) {
+  const input = binding.safeParse(req.body);
+  if (!input.success) return res.status(400).json({ error: 'Invalid fixture binding' });
+  const { fullName } = input.data;
+  const [owner, name] = fullName.split('/');
+  const connection = {
+    ...input.data, owner, name, connectedBy: req.user._id, connectedAt: new Date(),
+    defaultBranch: typeof req.body.defaultBranch === 'string' ? req.body.defaultBranch.slice(0, 200) : 'main',
+  };
   try {
-    const { projectId } = req.params;
-    const { installationId, fullName, name, owner, htmlUrl, defaultBranch, repositoryId } = req.body;
-
-    if (!fullName) {
-      res.status(400).json({ error: 'Repository fullName is required (e.g. owner/repo).' });
-      return;
-    }
-
-    const project = await Project.findById(projectId);
-    if (!project) {
-      res.status(404).json({ error: 'Project not found.' });
-      return;
-    }
-
-    const repoOwner = owner || fullName.split('/')[0];
-    const repoName = name || fullName.split('/')[1];
-
-    project.githubConnection = {
-      installationId: installationId ? Number(installationId) : undefined,
-      repositoryId: repositoryId ? Number(repositoryId) : undefined,
-      owner: repoOwner,
-      name: repoName,
-      fullName,
-      htmlUrl: htmlUrl || `https://github.com/${fullName}`,
-      defaultBranch: defaultBranch || 'main',
-      connectedBy: req.user?._id,
-      connectedAt: new Date(),
-    };
-
-    await project.save();
-
-    // Trigger initial sync to fetch existing commits and pull requests
-    let syncResult = { syncedCommits: 0, syncedPRs: 0 };
-    try {
-      syncResult = await syncRepositoryActivities(project);
-    } catch (syncErr) {
-      console.warn('Initial repository sync warning:', syncErr?.message || syncErr);
-    }
-
+    const project = await Project.findByIdAndUpdate(req.params.projectId,
+      { $set: { githubConnection: connection, githubContributorMappings: [] } }, { returnDocument: 'after' });
+    if (!project) return res.status(404).json({ error: 'Project unavailable' });
     await Activity.create({
-      project: project._id,
-      user: req.user?._id,
-      action: 'connected_github',
-      description: `Connected GitHub repository ${fullName}`,
+      project: project._id, user: req.user._id, action: 'connected_github',
+      description: 'Bound local repository fixture ' + fullName,
     });
-
-    res.json({
-      success: true,
-      message: `Repository ${fullName} connected successfully. Synced ${syncResult.syncedCommits} commits and ${syncResult.syncedPRs} pull requests.`,
-      connection: project.githubConnection,
-      synced: syncResult,
-    });
-  } catch (err) {
-    console.error('Error in connectRepository:', err);
-    res.status(500).json({ error: err.message || 'Failed to connect GitHub repository.' });
+    res.json({ success: true, connection: project.githubConnection });
+  } catch {
+    res.status(500).json({ error: 'Unable to bind fixture' });
   }
 }
 
@@ -255,7 +199,7 @@ export async function syncRepository(req, res) {
       ...result,
     });
   } catch (err) {
-    console.error('Error in syncRepository:', err);
+    console.error('Error in syncRepository:');
     res.status(500).json({ error: err.message || 'Failed to sync repository.' });
   }
 }
@@ -275,6 +219,7 @@ export async function disconnectRepository(req, res) {
 
     const previousRepo = project.githubConnection?.fullName;
     project.githubConnection = undefined;
+    project.githubContributorMappings = [];
     await project.save();
 
     await Activity.create({
@@ -289,55 +234,37 @@ export async function disconnectRepository(req, res) {
       message: 'GitHub repository disconnected successfully.',
     });
   } catch (err) {
-    console.error('Error in disconnectRepository:', err);
-    res.status(500).json({ error: err.message || 'Failed to disconnect repository.' });
+    console.error('Error in disconnectRepository:');
+    res.status(500).json({ error: 'Failed to disconnect repository.' });
   }
 }
 
-/**
- * Lists genuine GitHub activity for the project with optional filters.
- */
+// Return only fixture fields the read screen needs. Raw identity, URLs, source
+// bodies and internal mapping candidates stay out of the response.
 export async function listGitHubActivity(req, res) {
+  const { type = 'all', limit = '50' } = req.query;
+  if (!['all', 'commit', 'pull_request', 'issue'].includes(type)
+    || typeof limit !== 'string' || !/^(?:[1-9]|[1-4][0-9]|50)$/.test(limit)) {
+    return res.status(400).json({ error: 'Invalid fixture filters' });
+  }
   try {
-    const { projectId } = req.params;
-    const { type, limit } = req.query;
-
-    const project = await Project.findById(projectId);
-    if (!project) {
-      res.status(404).json({ error: 'Project not found.' });
-      return;
+    const project = await Project.findById(req.params.projectId).select('githubConnection').lean();
+    if (!project) return res.status(404).json({ error: 'Project unavailable' });
+    const connection = project.githubConnection;
+    const filter = { project: project._id, isDemoData: true };
+    if (connection?.installationId && connection?.repositoryId) {
+      filter.installationId = connection.installationId;
+      filter.repositoryId = connection.repositoryId;
+    } else {
+      filter.installationId = { $exists: false };
+      filter.repositoryId = { $exists: false };
     }
-
-    const filter = { project: projectId };
-    if (type && type !== 'all') {
-      filter.activityType = type;
-    }
-
-    const queryLimit = limit ? parseInt(String(limit), 10) : 50;
-
+    if (type !== 'all') filter.activityType = type;
     const activities = await GitHubActivity.find(filter)
-      .populate('contributor', 'name email avatar role')
-      .populate('relatedTask', 'taskIdStr title status')
-      .populate('relatedEvidence', 'evidenceIdStr title status')
-      .sort({ occurredAt: -1 })
-      .limit(queryLimit);
-
-    const isConnected = Boolean(project.githubConnection?.fullName);
-
-    res.json({
-      activities,
-      meta: {
-        connected: isConnected,
-        repository: isConnected ? project.githubConnection?.fullName : null,
-        branch: isConnected ? project.githubConnection?.defaultBranch : null,
-        htmlUrl: isConnected ? project.githubConnection?.htmlUrl : null,
-        status: isConnected ? 'Connected' : 'Disconnected',
-        connectionType: isConnected ? 'GitHub App Webhook Integration' : 'None',
-        notice: 'Commit counts alone do not measure contribution quality.',
-      },
-    });
-  } catch (err) {
-    console.error('Error in listGitHubActivity:', err);
+      .select('activityType title occurredAt repository refNumber githubUsername state isDemoData')
+      .sort({ occurredAt: -1, _id: -1 }).limit(Number(limit)).lean();
+    res.json({ activities, meta: { fixture: true, connected: false } });
+  } catch {
     res.status(500).json({ error: 'Failed to fetch GitHub activity.' });
   }
 }
@@ -348,9 +275,18 @@ export async function listGitHubActivity(req, res) {
 export async function linkActivityToTaskOrEvidence(req, res) {
   try {
     const { projectId, activityId } = req.params;
-    const { taskId, evidenceId } = req.body;
-
-    const activity = await GitHubActivity.findOne({ _id: activityId, project: projectId });
+    const { taskId, evidenceId } = req.body ?? {};
+    const valid = value => typeof value === 'string' && /^[a-f0-9]{24}$/.test(value);
+    if (!valid(activityId) || (taskId === undefined && evidenceId === undefined)
+      || [taskId, evidenceId].some(id => id != null && !valid(id))) {
+      return res.status(400).json({ error: 'Invalid activity reference' });
+    }
+    const project = await Project.findById(projectId).select('githubConnection').lean();
+    const { installationId, repositoryId } = project?.githubConnection ?? {};
+    if (!installationId || !repositoryId) return res.status(404).json({ error: 'Fixture unavailable' });
+    const activity = await GitHubActivity.findOne({
+      _id: activityId, project: projectId, installationId, repositoryId, isDemoData: true,
+    });
     if (!activity) {
       res.status(404).json({ error: 'GitHub activity record not found.' });
       return;
@@ -380,267 +316,58 @@ export async function linkActivityToTaskOrEvidence(req, res) {
 
     await activity.save();
 
-    const populated = await GitHubActivity.findById(activity._id)
-      .populate('contributor', 'name email avatar role')
-      .populate('relatedTask', 'taskIdStr title status')
-      .populate('relatedEvidence', 'evidenceIdStr title status');
-
     res.json({
       success: true,
-      activity: populated,
-    });
-  } catch (err) {
-    console.error('Error in linkActivityToTaskOrEvidence:', err);
-    res.status(500).json({ error: err.message || 'Failed to link activity.' });
-  }
-}
-
-/**
- * Maps a GitHub username to a TeamProof project member.
- */
-export async function mapContributor(req, res) {
-  try {
-    const { projectId } = req.params;
-    const { githubUsername, userId } = req.body;
-
-    if (!githubUsername || !userId) {
-      res.status(400).json({ error: 'Both githubUsername and userId are required.' });
-      return;
-    }
-
-    const cleanUsername = githubUsername.toLowerCase().trim();
-    const project = await Project.findById(projectId);
-    if (!project) {
-      res.status(404).json({ error: 'Project not found.' });
-      return;
-    }
-
-    if (!project.githubContributorMappings) {
-      project.githubContributorMappings = [];
-    }
-
-    // Upsert mapping in project
-    const existingIndex = project.githubContributorMappings.findIndex(
-      (m) => m.githubUsername.toLowerCase() === cleanUsername
-    );
-
-    if (existingIndex >= 0) {
-      project.githubContributorMappings[existingIndex].user = userId;
-    } else {
-      project.githubContributorMappings.push({
-        githubUsername: cleanUsername,
-        user: userId,
-      });
-    }
-
-    await project.save();
-
-    // Retroactively map past unmapped activities for this username in this project
-    await GitHubActivity.updateMany(
-      {
-        project: project._id,
-        githubUsername: cleanUsername,
-        contributor: { $exists: false },
+      activity: {
+        _id: activity._id,
+        relatedTask: activity.relatedTask ? { _id: activity.relatedTask } : null,
+        relatedEvidence: activity.relatedEvidence ? { _id: activity.relatedEvidence } : null,
       },
-      {
-        $set: { contributor: userId },
-      }
-    );
-
-    const updatedProject = await Project.findById(projectId).populate('githubContributorMappings.user', 'name email avatar role');
-
-    res.json({
-      success: true,
-      message: `Mapped GitHub user ${cleanUsername} to project member.`,
-      contributorMappings: updatedProject?.githubContributorMappings,
     });
-  } catch (err) {
-    console.error('Error in mapContributor:', err);
-    res.status(500).json({ error: err.message || 'Failed to map contributor.' });
+  } catch {
+    res.status(500).json({ error: 'Failed to link activity.' });
   }
 }
 
-/**
- * Public Webhook Handler for GitHub events (push, pull_request, issues).
- * Enforces HMAC SHA-256 verification and delivery idempotency.
- */
+// Test-only mapping is a review hint, never a confirmed account association.
+export async function mapContributor(req, res) {
+  const { projectId } = req.params;
+  const { githubUsername, userId } = req.body ?? {};
+  if (!login.safeParse(githubUsername).success || typeof userId !== 'string' || !/^[a-f0-9]{24}$/.test(userId)) {
+    return res.status(400).json({ error: 'Invalid candidate' });
+  }
+  try {
+    const project = await Project.findById(projectId).select('+githubContributorMappings');
+    const { installationId, repositoryId } = project?.githubConnection ?? {};
+    if (!installationId || !repositoryId ||
+      !await Membership.exists({ project: projectId, user: userId, status: 'active' })) {
+      return res.status(400).json({ error: 'Invalid project candidate' });
+    }
+    const username = githubUsername.toLowerCase();
+    const current = project.githubContributorMappings.find(row => row.githubUsername === username);
+    if (current) current.user = userId;
+    else project.githubContributorMappings.push({ githubUsername: username, user: userId });
+    await project.save();
+    await GitHubActivity.updateMany({
+      project: projectId, installationId, repositoryId, githubUsername: username, isDemoData: true,
+    }, { $set: { candidate: userId } });
+    res.json({ success: true, verified: false });
+  } catch {
+    res.status(500).json({ error: 'Failed to record candidate' });
+  }
+}
+
 export async function handleGitHubWebhook(req, res) {
   try {
-    const signature = req.header('x-hub-signature-256');
+    if (!verifyWebhookSignature(req.rawBody, req.header('x-hub-signature-256'))) {
+      return res.status(401).json({ error: 'Invalid HMAC SHA-256 signature.' });
+    }
     const event = req.header('x-github-event');
-    const deliveryId = req.header('x-github-delivery');
-
-    // 1. Signature Verification
-    const isValid = verifyWebhookSignature(req.rawBody, signature);
-    if (!isValid) {
-      res.status(401).json({ error: 'Invalid HMAC SHA-256 signature.' });
-      return;
-    }
-
-    // 2. Ping event response
-    if (event === 'ping') {
-      res.json({ message: 'GitHub webhook ping received successfully.', zen: req.body?.zen });
-      return;
-    }
-
-    const payload = req.body;
-    const repoFullName = payload?.repository?.full_name?.toLowerCase();
-
-    if (!repoFullName) {
-      res.status(400).json({ error: 'Missing repository.full_name in payload.' });
-      return;
-    }
-
-    // 3. Find connected project(s)
-    const projects = await Project.find({
-      'githubConnection.fullName': { $regex: new RegExp(`^${repoFullName}$`, 'i') },
-    });
-
-    if (projects.length === 0) {
-      res.json({
-        ignored: true,
-        reason: `Repository ${repoFullName} is not connected to any active TeamProof project.`,
-      });
-      return;
-    }
-
-    let processedCount = 0;
-
-    for (const project of projects) {
-      if (event === 'push') {
-        const commits = payload.commits || [];
-        const branch = payload.ref ? payload.ref.replace('refs/heads/', '') : 'main';
-
-        for (const commit of commits) {
-          const commitSha = commit.id;
-          const authorLogin = commit.author?.username || commit.committer?.username;
-          const authorEmail = commit.author?.email;
-          const authorName = commit.author?.name;
-
-          const contributorId = await findMappedContributor(project, authorLogin, authorEmail);
-
-          // Idempotency: find or create by project + commitSha
-          await GitHubActivity.findOneAndUpdate(
-            {
-              project: project._id,
-              activityType: 'commit',
-              externalId: commitSha,
-            },
-            {
-              $setOnInsert: {
-                project: project._id,
-                activityType: 'commit',
-                externalId: commitSha,
-                repository: repoFullName,
-                occurredAt: new Date(commit.timestamp || Date.now()),
-                isDemoData: false,
-              },
-              $set: {
-                title: (commit.message || 'No commit message').split('\n')[0],
-                description: commit.message,
-                refNumber: commitSha.substring(0, 7),
-                externalUrl: commit.url,
-                branch,
-                deliveryId: deliveryId ? `${deliveryId}-${commitSha}` : undefined,
-                githubUsername: authorLogin ? authorLogin.toLowerCase() : undefined,
-                githubAuthorName: authorName,
-                githubAuthorEmail: authorEmail,
-                ...(contributorId ? { contributor: contributorId } : {}),
-              },
-            },
-            { upsert: true, new: true }
-          );
-          processedCount++;
-        }
-      } else if (event === 'pull_request') {
-        const pr = payload.pull_request;
-        if (pr) {
-          const prNumber = String(pr.number);
-          const authorLogin = pr.user?.login;
-          const contributorId = await findMappedContributor(project, authorLogin);
-          const state = pr.merged ? 'merged' : pr.state;
-
-          await GitHubActivity.findOneAndUpdate(
-            {
-              project: project._id,
-              activityType: 'pull_request',
-              externalId: prNumber,
-            },
-            {
-              $setOnInsert: {
-                project: project._id,
-                activityType: 'pull_request',
-                externalId: prNumber,
-                repository: repoFullName,
-                isDemoData: false,
-              },
-              $set: {
-                title: pr.title || `Pull Request #${prNumber}`,
-                description: pr.body || '',
-                refNumber: `#${prNumber}`,
-                externalUrl: pr.html_url,
-                branch: pr.head?.ref,
-                state,
-                deliveryId,
-                occurredAt: new Date(pr.updated_at || pr.created_at || Date.now()),
-                githubUsername: authorLogin ? authorLogin.toLowerCase() : undefined,
-                githubAuthorAvatar: pr.user?.avatar_url,
-                ...(contributorId ? { contributor: contributorId } : {}),
-              },
-            },
-            { upsert: true, new: true }
-          );
-          processedCount++;
-        }
-      } else if (event === 'issues') {
-        const issue = payload.issue;
-        if (issue) {
-          const issueNumber = String(issue.number);
-          const authorLogin = issue.user?.login;
-          const contributorId = await findMappedContributor(project, authorLogin);
-
-          await GitHubActivity.findOneAndUpdate(
-            {
-              project: project._id,
-              activityType: 'issue',
-              externalId: issueNumber,
-            },
-            {
-              $setOnInsert: {
-                project: project._id,
-                activityType: 'issue',
-                externalId: issueNumber,
-                repository: repoFullName,
-                isDemoData: false,
-              },
-              $set: {
-                title: issue.title || `Issue #${issueNumber}`,
-                description: issue.body || '',
-                refNumber: `#${issueNumber}`,
-                externalUrl: issue.html_url,
-                state: issue.state,
-                deliveryId,
-                occurredAt: new Date(issue.updated_at || issue.created_at || Date.now()),
-                githubUsername: authorLogin ? authorLogin.toLowerCase() : undefined,
-                githubAuthorAvatar: issue.user?.avatar_url,
-                ...(contributorId ? { contributor: contributorId } : {}),
-              },
-            },
-            { upsert: true, new: true }
-          );
-          processedCount++;
-        }
-      }
-    }
-
-    res.json({
-      success: true,
-      event,
-      matchedProjects: projects.length,
-      processedCount,
-    });
-  } catch (err) {
-    console.error('Error in handleGitHubWebhook:', err);
-    res.status(500).json({ error: err.message || 'Webhook processing failed.' });
+    if (event === 'ping') return res.json({ message: 'GitHub webhook ping received successfully.' });
+    if (!req.is('application/json')) return res.status(400).json({ error: 'Invalid fixture event' });
+    const result = await ingestFixture(event, req.header('x-github-delivery'), req.body, req.rawBody);
+    res.status(result.status).json(result.body);
+  } catch (error) {
+    res.status(error.status === 503 ? 503 : 500).json({ error: 'Webhook processing failed.' });
   }
 }

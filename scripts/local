@@ -1,0 +1,21 @@
+#!/bin/sh
+set -eu
+umask 077
+cd "$(dirname "$0")/.."
+root="$(pwd -P)"
+runtime="$(dirname "$root")/TeamProof-2.0-Local"
+[ "$(basename "$root")" = TeamProof-2.0 ] && [ "$(git rev-parse --show-toplevel)" = "$root" ] &&
+[ "$(git branch --show-current)" = development/v2 ] && [ -z "$(git remote)" ] &&
+[ "$(cd "$runtime" && pwd -P)" = "$runtime" ] || { echo "Wrong repository, branch, remote or runtime" >&2; exit 1; }
+export PATH="$runtime/node/bin:$PATH"
+export npm_config_cache="$runtime/cache"
+case "${1:-}" in
+  db)
+    [ "$(cd "$runtime/data" && pwd -P)" = "$runtime/data" ] || exit 1
+    exec "$runtime/mongo/bin/mongod" --bind_ip 127.0.0.1 --port 27292 --nounixsocket --dbpath "$runtime/data" --logpath "$runtime/mongod.log" --logappend ;;
+  init) exec node scripts/init.mjs ;;
+  smoke) exec node scripts/smoke.mjs ;;
+  check) exec node scripts/check.mjs ;;
+  npm) shift; exec npm "$@" ;;
+  *) echo "Usage: scripts/local init | db | check | smoke | npm <args>" >&2; exit 1 ;;
+esac

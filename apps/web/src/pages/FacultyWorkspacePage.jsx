@@ -1,344 +1,253 @@
-import React, { useState, useEffect } from 'react';
-import {
-  Sparkles,
-  ExternalLink,
-  Check,
-  RotateCcw,
-  X,
-  Users,
-  Inbox,
-} from 'lucide-react';
-import { api } from '../services/api';
-import { useAuth } from '../context/AuthContext';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { ChevronRight, RefreshCw, X } from 'lucide-react';
+import { api } from '../services/api.js';
+import { useAuth } from '../context/AuthContext.jsx';
+import './faculty.css';
+import { EvaluationPanel } from './EvaluationPanel.jsx';
 
-export const FacultyWorkspacePage = () => {
-  const { user } = useAuth();
-  const [data, setData] = useState(null);
-  const [loading, setLoading] = useState(true);
+const denied = 'You don’t have faculty access to this project.';
+const readOptions = { gcTime: 0, retry: false, networkMode: 'always', refetchOnWindowFocus: false };
+const statuses = [
+  ['total', 'Total'], ['verified', 'Verified'], ['pending', 'Pending'], ['needsChanges', 'Needs changes'],
+];
 
-  // Review state
-  const [selectedEvidence, setSelectedEvidence] = useState(null);
-  const [reviewModalOpen, setReviewModalOpen] = useState(false);
-  const [decision, setDecision] = useState('Verified');
-  const [comment, setComment] = useState('');
-  const [submitting, setSubmitting] = useState(false);
+async function readWorkspace(projectId, signal) {
+  const { data } = await api.get('/projects/' + projectId + '/faculty-workspace', { signal, timeout: 10000 });
+  if (data.project._id !== projectId) throw new Error('Project changed');
+  return {
+    participants: data.students.length,
+    ownerId: data.project.owner?._id,
+    subjects: data.students.filter(person => ['student', 'project_owner'].includes(person.role))
+      .map(({ _id, name }) => ({ _id, name })),
+    summary: data.aiSummary,
+    evidence: data.evidence.map(({ _id, title, category, description, evidenceIdStr, contributor, status, updatedAt }) =>
+      ({ _id, title, category, description, evidenceIdStr, contributor, status, updatedAt })),
+  };
+}
 
-  const loadWorkspace = async () => {
+function Summary({ summary, participants }) {
+  return (
+    <section className="fw-card fw-summary" aria-labelledby="fw-summary">
+      <header>
+        <h2 id="fw-summary">{summary.title}</h2>
+        <p>Active participants · <strong>{participants}</strong> (excluding faculty reviewers)</p>
+      </header>
+      <dl className="fw-counts">
+        {statuses.map(([field, label]) => (
+          <div key={field} data-metric={field}>
+            <dt>{label}</dt>
+            <dd>{summary.verificationProgress[field]}</dd>
+          </div>
+        ))}
+      </dl>
+      {Object.keys(summary.distribution).length > 0 && (
+        <dl className="fw-categories" aria-label="Submissions by category">
+          {Object.entries(summary.distribution).map(([category, count]) => (
+            <div key={category}><dt>{category}</dt><dd>{count}</dd></div>
+          ))}
+        </dl>
+      )}
+      <p>{summary.disclaimer}</p>
+    </section>
+  );
+}
+
+function ReviewDialog({ item, projectId, userId, checking, close, finish }) {
+  const dialog = useRef(null);
+  const request = useRef(null);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  const canReview = item.contributor?._id && item.contributor._id !== userId &&
+    typeof item.updatedAt === 'string' && Number.isFinite(Date.parse(item.updatedAt));
+  useLayoutEffect(() => {
+    const node = dialog.current;
+    if (checking) return;
+    node.showModal();
+    return () => node.close();
+  }, [checking]);
+  useEffect(() => () => request.current?.abort(), []);
+
+  async function submit(event) {
+    event.preventDefault();
+    if (request.current || !canReview || checking) return;
+    const form = new FormData(event.currentTarget);
+    const comment = form.get('comment').trim();
+    const decision = form.get('decision');
+    if (comment.length < 3) return setError('Enter at least three characters explaining your decision.');
+    request.current = new AbortController();
+    const { signal } = request.current;
+    setSaving(true);
+    setError('');
     try {
-      const projRes = await api.get('/projects');
-      if (projRes.data.projects.length > 0) {
-        const cur = projRes.data.projects[0];
-        const res = await api.get(`/projects/${cur._id}/faculty-workspace`);
-        setData(res.data);
+      // Ordinary members can review evidence elsewhere. Recheck faculty access for this screen.
+      const current = await readWorkspace(projectId, signal);
+      if (signal.aborted) return;
+      const row = current.evidence.find(source => source._id === item._id);
+      if (!row || row.contributor?._id !== item.contributor._id || row.updatedAt !== item.updatedAt || row.status !== item.status) {
+        return finish('The submission changed. Open the current evidence to review it again.', true);
       }
+      await api.post('/projects/' + projectId + '/evidence/' + item._id + '/reviews',
+        { decision, comment, workspaceUpdatedAt: item.updatedAt }, { signal, timeout: 15000 });
+      if (!signal.aborted) finish('Review saved.');
     } catch (err) {
-      console.error(err);
+      if (signal.aborted) return;
+      if (err.status === 400) setError('Check your decision and review comment.');
+      else if (err.status === 409) finish('The evidence changed. Inspect the latest submission before reviewing it again.', true);
+      else finish([403, 404].includes(err.status) ? 'This review is no longer available.'
+        : 'Couldn’t confirm the review. Check the current submission before trying again.', true);
     } finally {
-      setLoading(false);
+      request.current = null;
+      if (!signal.aborted) setSaving(false);
     }
-  };
-
-  useEffect(() => {
-    loadWorkspace();
-  }, []);
-
-  const handleOpenReview = (ev) => {
-    setSelectedEvidence(ev);
-    setComment('');
-    setReviewModalOpen(true);
-  };
-
-  const handleFacultyReview = async (e) => {
-    e.preventDefault();
-    if (!comment.trim()) {
-      alert('Please enter faculty remarks');
-      return;
-    }
-
-    setSubmitting(true);
-    try {
-      await api.post(`/projects/${data.project._id}/evidence/${selectedEvidence._id}/reviews`, {
-        decision,
-        comment: `[Faculty Assessment] ${comment}`,
-      });
-      setReviewModalOpen(false);
-      await loadWorkspace();
-    } catch (err) {
-      alert(err.message || 'Failed to submit review');
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
-  if (loading) {
-    return <div className="text-xs text-[#84948A] dark:text-[#858F8C] animate-pulse">Loading Faculty Workspace...</div>;
   }
 
-  const { project, evaluationTitle, course, teamName, students, evidence, aiSummary } = data || {};
+  return (
+    <dialog ref={dialog} aria-labelledby="fw-dialog-title" onCancel={event => {
+      event.preventDefault();
+      if (!saving) close();
+    }}>
+      <header>
+        <h2 id="fw-dialog-title">Evidence review</h2>
+        <button type="button" disabled={saving} aria-label="Close review" onClick={close}><X size={18} /></button>
+      </header>
+      <p className="fw-source">{item.evidenceIdStr} · {item.category} · {item.status}</p>
+      <h3>{item.title}</h3>
+      <p>Submitted by <bdi>{item.contributor?.name || 'Contributor unavailable'}</bdi></p>
+      <p className="fw-description"><bdi>{item.description}</bdi></p>
+      {!canReview ? (
+        <p>{item.contributor?._id === userId ? 'You cannot review your own evidence.' : 'This submission cannot be reviewed.'}</p>
+      ) : (
+        <form autoComplete="off" onSubmit={submit}>
+          <fieldset disabled={saving}>
+            <legend>Decision</legend>
+            <div className="fw-options">
+              <label><input name="decision" type="radio" value="Verified" required />Verify evidence</label>
+              <label><input name="decision" type="radio" value="Needs Changes" required />Request changes</label>
+            </div>
+            <label>Review comment
+              <textarea name="comment" required minLength={3} rows={4} aria-describedby="fw-comment-help" />
+            </label>
+            <p id="fw-comment-help">Project members can read this comment. This review creates a notification for the contributor.</p>
+            {error && <p role="alert">{error}</p>}
+            <div className="fw-actions">
+              <button type="button" onClick={close}>Cancel</button>
+              <button className="fw-primary" type="submit">{saving ? 'Saving…' : 'Submit review'}</button>
+            </div>
+          </fieldset>
+        </form>
+      )}
+    </dialog>
+  );
+}
+
+function FacultyReview({ data, projectId, userId, checking, refresh }) {
+  const { user } = useAuth();
+  const evaluator = user.role === 'faculty' && data.ownerId && data.ownerId !== user._id;
+  const [selection, setSelection] = useState(null);
+  const [notice, setNotice] = useState(null);
+  const row = selection && data.evidence.find(item => item._id === selection.id && item.updatedAt === selection.updatedAt);
+  useEffect(() => {
+    if (selection && !row) {
+      setSelection(null);
+      setNotice({ message: 'The submission changed. Open the current evidence to review it again.', error: true });
+    }
+  }, [selection, row]);
+
+  function finish(message, error = false) {
+    setSelection(null);
+    setNotice({ message, error });
+    refresh();
+  }
 
   return (
-    <div className="space-y-6">
-      {/* Top Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold text-[#172B21] dark:text-[#F1F5F3] tracking-tight">Faculty workspace</h1>
-          <p className="text-sm text-[#52665A] dark:text-[#A5AFAB] mt-0.5">
-            {evaluationTitle || 'Evaluation 1 • Project review'}
-          </p>
-        </div>
-        <div className="flex items-center gap-3">
-          <span className="px-3 py-1 rounded-full text-xs font-semibold bg-[#EAF6EE] dark:bg-[#133827] text-[#15966A] dark:text-[#35B982]">
-            Review in progress
-          </span>
-          <button
-            onClick={() => alert('Faculty evaluation report exported for academic assessment archive.')}
-            className="px-3.5 py-1.5 rounded-lg bg-[#15966A] hover:bg-[#117A55] dark:bg-[#35B982] dark:hover:bg-[#4AC993] text-white dark:text-[#111416] text-xs font-semibold shadow-sm transition"
-          >
-            Prepare report
-          </button>
-        </div>
-      </div>
-
-      {/* Project Banner Card */}
-      <div className="bg-white dark:bg-[#1B2022] p-5 rounded-xl border border-[#DFE9E1] dark:border-[#30383A] shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-4 transition-colors">
-        <div>
-          <div className="text-base font-bold text-[#172B21] dark:text-[#F1F5F3]">{project?.title || 'Academic Project'}</div>
-          <div className="text-xs text-[#52665A] dark:text-[#A5AFAB] mt-1 flex flex-wrap items-center gap-2">
-            <span className="font-semibold text-[#15966A] dark:text-[#35B982]">{teamName || project?.title || 'Project Team'}</span>
-            <span>•</span>
-            <span>{students?.length || 0} students</span>
-            <span>•</span>
-            <span>{course || 'Academic Course Review'}</span>
-          </div>
-        </div>
-
-        <div className="flex items-center gap-2">
-          {students?.map((s) => (
-            <div
-              key={s._id}
-              title={s.name}
-              className="w-8 h-8 rounded-full bg-[#EAF6EE] dark:bg-[#133827] text-[#15966A] dark:text-[#35B982] font-bold text-xs flex items-center justify-center border-2 border-white dark:border-[#1B2022] shadow-sm"
-            >
-              {s.avatar || s.name.substring(0, 2).toUpperCase()}
-            </div>
-          ))}
-        </div>
-      </div>
-
-      {/* Main Grid: Evidence Assessment Table & Insights Panels */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        {/* Table of Submissions (2 columns wide) */}
-        <div className="lg:col-span-2 bg-white dark:bg-[#1B2022] rounded-xl border border-[#DFE9E1] dark:border-[#30383A] shadow-sm overflow-hidden transition-colors">
-          <div className="px-6 py-4 border-b border-[#DFE9E1] dark:border-[#30383A]">
-            <h2 className="text-sm font-bold text-[#172B21] dark:text-[#F1F5F3] uppercase tracking-wider">
-              Team contribution evidence
-            </h2>
-          </div>
-
-          <div className="overflow-x-auto divide-y divide-[#DFE9E1] dark:divide-[#30383A]">
-            <table className="w-full text-left text-xs">
-              <thead className="bg-[#F2F8F4] dark:bg-[#22292B] text-[#52665A] dark:text-[#A5AFAB] font-semibold uppercase tracking-wider text-[11px]">
-                <tr>
-                  <th className="px-6 py-3.5">Member & Contribution</th>
-                  <th className="px-4 py-3.5">Evidence</th>
-                  <th className="px-4 py-3.5">Status</th>
-                  <th className="px-6 py-3.5 text-right">Action</th>
+    <div hidden={checking}>
+      <Summary summary={data.summary} participants={data.participants} />
+      <section className="fw-card fw-records" aria-labelledby="fw-records">
+        <h2 id="fw-records">Evidence submissions</h2>
+        {notice && <p role={notice.error ? 'alert' : 'status'}>{notice.message}</p>}
+        {!data.evidence.length ? <p>No team evidence submitted yet.</p> : (
+          <table aria-labelledby="fw-records">
+            <thead><tr><th>Submission</th><th>Contributor</th><th>Status</th><th>Review</th></tr></thead>
+            <tbody>
+              {data.evidence.map(item => (
+                <tr key={item._id}>
+                  <th scope="row">
+                    <bdi id={'fw-item-' + item._id}>{item.title}</bdi>
+                    <span className="fw-source"><strong>{item.evidenceIdStr}</strong> · {item.category}</span>
+                  </th>
+                  <td><bdi>{item.contributor?.name || 'Contributor unavailable'}</bdi></td>
+                  <td><span className="fw-badge" data-status={item.status}>{item.status}</span></td>
+                  <td><button aria-haspopup="dialog" aria-describedby={'fw-item-' + item._id} onClick={() => {
+                    setNotice(null);
+                    setSelection({ id: item._id, updatedAt: item.updatedAt });
+                  }}>Open evidence<ChevronRight size={15} /></button></td>
                 </tr>
-              </thead>
-              <tbody className="divide-y divide-[#DFE9E1] dark:divide-[#30383A]">
-                {evidence && evidence.length > 0 ? (
-                  evidence.map((ev) => {
-                    const statusBadge =
-                      ev.status === 'Verified'
-                        ? 'bg-[#EAF6EE] dark:bg-[#133827] text-[#15966A] dark:text-[#35B982]'
-                        : ev.status === 'Needs Changes'
-                        ? 'bg-[#FDEDEC] dark:bg-[#DC5555]/20 text-[#DC5555] dark:text-[#F07878]'
-                        : 'bg-[#FEF7EC] dark:bg-[#D69E36]/20 text-[#D69E36] dark:text-[#E7B95D]';
-
-                    return (
-                      <tr key={ev._id} className="hover:bg-[#F2F8F4]/60 dark:hover:bg-[#22292B]/50 transition">
-                        <td className="px-6 py-4">
-                          <div className="flex items-center gap-2.5">
-                            <div className="w-7 h-7 rounded-full bg-[#EAF6EE] dark:bg-[#133827] text-[#15966A] dark:text-[#35B982] font-semibold text-xs flex items-center justify-center shrink-0">
-                              {ev.contributor?.avatar || ev.contributor?.name?.substring(0, 2).toUpperCase()}
-                            </div>
-                            <div>
-                              <div className="font-semibold text-[#172B21] dark:text-[#F1F5F3]">{ev.contributor?.name}</div>
-                              <div className="text-[11px] text-[#52665A] dark:text-[#A5AFAB]">{ev.title}</div>
-                            </div>
-                          </div>
-                        </td>
-
-                        <td className="px-4 py-4">
-                          <span className="font-bold text-[#15966A] dark:text-[#35B982]">{ev.evidenceIdStr}</span>
-                        </td>
-
-                        <td className="px-4 py-4">
-                          <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold ${statusBadge}`}>
-                            • {ev.status}
-                          </span>
-                        </td>
-
-                        <td className="px-6 py-4 text-right">
-                          <button
-                            onClick={() => handleOpenReview(ev)}
-                            className="inline-flex items-center gap-1 text-xs font-semibold text-[#15966A] dark:text-[#35B982] hover:text-[#117A55] dark:hover:text-[#4AC993] transition"
-                          >
-                            <span>Open evidence</span>
-                            <ExternalLink className="w-3 h-3" />
-                          </button>
-                        </td>
-                      </tr>
-                    );
-                  })
-                ) : (
-                  <tr>
-                    <td colSpan={4} className="px-6 py-10 text-center">
-                      <div className="flex flex-col items-center justify-center text-[#84948A] dark:text-[#858F8C]">
-                        <Inbox className="w-8 h-8 mb-2 stroke-[1.5]" />
-                        <span>No team evidence submitted yet.</span>
-                      </div>
-                    </td>
-                  </tr>
-                )}
-              </tbody>
-            </table>
-          </div>
-        </div>
-
-        {/* Right Column: Peer Insights & AI-Assisted Draft */}
-        <div className="space-y-5">
-          {/* Peer Evaluation Insights */}
-          <div className="bg-white dark:bg-[#1B2022] rounded-xl border border-[#DFE9E1] dark:border-[#30383A] shadow-sm p-5 space-y-3 transition-colors">
-            <div className="flex items-center gap-2 text-xs font-bold text-[#172B21] dark:text-[#F1F5F3] uppercase tracking-wider">
-              <Users className="w-4 h-4 text-[#15966A] dark:text-[#35B982]" />
-              <span>Peer evaluation insights</span>
-            </div>
-            <p className="text-xs text-[#52665A] dark:text-[#A5AFAB] leading-relaxed">
-              Confidential feedback on teamwork and reliability.
-            </p>
-            <div className="p-3 bg-[#F2F8F4] dark:bg-[#22292B] rounded-lg border border-[#DFE9E1] dark:border-[#30383A] text-xs text-[#172B21] dark:text-[#F1F5F3] font-medium">
-              Demo theme: clear task ownership and helpful research handoffs.
-            </div>
-          </div>
-
-          {/* AI-assisted Summary Panel */}
-          <div className="bg-white dark:bg-[#1B2022] rounded-xl border border-[#15966A]/30 dark:border-[#35B982]/30 shadow-sm p-5 space-y-3 bg-gradient-to-b from-[#EAF6EE]/50 dark:from-[#15966A]/10 to-white dark:to-[#1B2022] transition-colors">
-            <div className="flex items-center gap-2 text-xs font-bold text-[#15966A] dark:text-[#35B982] uppercase tracking-wider">
-              <Sparkles className="w-4 h-4 text-[#15966A] dark:text-[#35B982]" />
-              <span>AI-assisted draft</span>
-            </div>
-
-            <p className="text-xs text-[#172B21] dark:text-[#F1F5F3] leading-relaxed">
-              Research and design: EV-02 and EV-01 verified. EV-04 awaits review.
-            </p>
-
-            <div className="space-y-1.5 text-[11px] text-[#52665A] dark:text-[#A5AFAB]">
-              {aiSummary?.highlights?.map((h, idx) => (
-                <div key={idx} className="flex items-start gap-1.5">
-                  <span className="text-[#15966A] dark:text-[#35B982] font-bold">•</span>
-                  <span>{h}</span>
-                </div>
               ))}
-            </div>
-
-            <button
-              onClick={() => alert('All linked contribution sources validated.')}
-              className="text-xs font-semibold text-[#15966A] dark:text-[#35B982] hover:underline inline-flex items-center gap-1 pt-1"
-            >
-              <span>Verify sources</span>
-              <ExternalLink className="w-3 h-3" />
-            </button>
-          </div>
-        </div>
-      </div>
-
-      {/* Faculty Assessment Review Modal */}
-      {reviewModalOpen && selectedEvidence && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm">
-          <div className="bg-white dark:bg-[#1B2022] rounded-2xl max-w-lg w-full p-6 shadow-xl border border-[#DFE9E1] dark:border-[#30383A]">
-            <div className="flex items-center justify-between pb-3 border-b border-[#DFE9E1] dark:border-[#30383A]">
-              <div>
-                <span className="text-xs font-bold text-[#15966A] dark:text-[#35B982]">{selectedEvidence.evidenceIdStr}</span>
-                <span className="text-xs text-[#84948A] dark:text-[#858F8C] mx-2">•</span>
-                <span className="text-xs font-semibold text-[#172B21] dark:text-[#F1F5F3]">Faculty Assessment</span>
-              </div>
-              <button onClick={() => setReviewModalOpen(false)} className="text-[#84948A] hover:text-[#172B21] dark:text-[#858F8C] dark:hover:text-[#F1F5F3]">
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            <div className="mt-4 space-y-4">
-              <div>
-                <h3 className="text-sm font-bold text-[#172B21] dark:text-[#F1F5F3]">{selectedEvidence.title}</h3>
-                <p className="text-xs text-[#52665A] dark:text-[#A5AFAB] mt-1">{selectedEvidence.description}</p>
-                <div className="mt-2 text-[11px] text-[#84948A] dark:text-[#858F8C]">Contributor: {selectedEvidence.contributor?.name}</div>
-              </div>
-
-              <form onSubmit={handleFacultyReview} className="space-y-3 pt-3 border-t border-[#DFE9E1] dark:border-[#30383A]">
-                <div className="grid grid-cols-2 gap-3">
-                  <button
-                    type="button"
-                    onClick={() => setDecision('Verified')}
-                    className={`p-2.5 rounded-lg text-xs font-semibold border flex items-center justify-center gap-2 transition ${
-                      decision === 'Verified'
-                        ? 'bg-[#EAF6EE] dark:bg-[#133827] text-[#15966A] dark:text-[#35B982] border-[#15966A] dark:border-[#35B982]'
-                        : 'bg-white dark:bg-[#22292B] text-[#52665A] dark:text-[#A5AFAB] border-[#DFE9E1] dark:border-[#30383A]'
-                    }`}
-                  >
-                    <Check className="w-4 h-4" />
-                    <span>Approve Contribution</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setDecision('Needs Changes')}
-                    className={`p-2.5 rounded-lg text-xs font-semibold border flex items-center justify-center gap-2 transition ${
-                      decision === 'Needs Changes'
-                        ? 'bg-[#FDEDEC] dark:bg-[#DC5555]/20 text-[#DC5555] dark:text-[#F07878] border-[#DC5555] dark:border-[#F07878]'
-                        : 'bg-white dark:bg-[#22292B] text-[#52665A] dark:text-[#A5AFAB] border-[#DFE9E1] dark:border-[#30383A]'
-                    }`}
-                  >
-                    <RotateCcw className="w-4 h-4" />
-                    <span>Request Changes</span>
-                  </button>
-                </div>
-
-                <div>
-                  <label className="block text-xs font-semibold text-[#172B21] dark:text-[#F1F5F3] mb-1">
-                    Faculty Assessment Remarks *
-                  </label>
-                  <textarea
-                    rows={3}
-                    required
-                    placeholder="Enter formal academic review notes and rubrics guidance..."
-                    value={comment}
-                    onChange={(e) => setComment(e.target.value)}
-                    className="w-full px-3 py-2 text-xs rounded-lg border border-[#DFE9E1] dark:border-[#30383A] bg-white dark:bg-[#111416] text-[#172B21] dark:text-[#F1F5F3] focus:outline-none focus:border-[#15966A] dark:focus:border-[#35B982] focus:ring-1 focus:ring-[#15966A] dark:focus:ring-[#35B982]"
-                  />
-                </div>
-
-                <div className="flex justify-end gap-2 pt-2">
-                  <button
-                    type="button"
-                    onClick={() => setReviewModalOpen(false)}
-                    className="px-4 py-2 text-xs font-semibold text-[#52665A] dark:text-[#A5AFAB] hover:bg-[#F2F8F4] dark:hover:bg-[#22292B] rounded-lg"
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    type="submit"
-                    disabled={submitting}
-                    className="px-4 py-2 text-xs font-semibold bg-[#15966A] hover:bg-[#117A55] dark:bg-[#35B982] dark:hover:bg-[#4AC993] text-white dark:text-[#111416] rounded-lg shadow-sm transition"
-                  >
-                    {submitting ? 'Recording...' : 'Record Faculty Decision'}
-                  </button>
-                </div>
-              </form>
-            </div>
-          </div>
-        </div>
-      )}
+            </tbody>
+          </table>
+        )}
+      </section>
+      {evaluator && <EvaluationPanel key={data.ownerId} projectId={projectId} subjects={data.subjects}
+        evidence={data.evidence} refresh={refresh} />}
+      {row && <ReviewDialog item={row} projectId={projectId} userId={userId}
+        checking={checking} close={() => setSelection(null)} finish={finish} />}
     </div>
   );
-};
+}
+
+export function FacultyWorkspacePage() {
+  const { user } = useAuth();
+  const client = useQueryClient();
+  const [choice, setChoice] = useState(null);
+  const scope = ['faculty', user._id];
+  const projects = useQuery({
+    ...readOptions, queryKey: [...scope, 'projects'],
+    queryFn: async ({ signal }) => {
+      const { data } = await api.get('/projects', { signal, timeout: 10000 });
+      return data.projects.map(({ _id, title }) => ({ _id, title }));
+    },
+  });
+  const options = projects.isSuccess ? projects.data : [];
+  // Pin the first choice once. A removed project must never switch the reviewer to another one.
+  const selected = choice ?? options[0]?._id;
+  const projectId = options.some(item => item._id === selected) ? selected : '';
+  useEffect(() => {
+    if (projects.isSuccess && choice !== projectId) setChoice(projectId);
+  }, [projects.isSuccess, choice, projectId]);
+  const workspace = useQuery({
+    ...readOptions, queryKey: [...scope, projectId], enabled: Boolean(projectId),
+    queryFn: ({ signal }) => readWorkspace(projectId, signal),
+  });
+  const refresh = () => client.invalidateQueries({ queryKey: scope });
+  const checking = projects.isFetching || workspace.isFetching;
+  const ready = projectId && workspace.isSuccess;
+  const issue = projects.isError ? 'Unable to load your projects. Try Refresh.'
+    : !options.length ? 'Join a project to open the faculty workspace.'
+      : !projectId ? 'Choose a project to review its evidence.'
+        : workspace.error?.status === 403 ? denied
+          : 'Unable to load the faculty workspace. Please try again.';
+
+  return (
+    <article className="fw-page">
+      <div className="fw-heading">
+        <h1>{ready ? 'Faculty workspace' : 'Faculty review'}</h1>
+        <div className="fw-controls">
+          <label>Project
+            <select value={projectId} onChange={event => setChoice(event.target.value)} disabled={!options.length}>
+              {!projectId && <option value="" disabled>Choose a project</option>}
+              {options.map(item => <option key={item._id} value={item._id}>{item.title}</option>)}
+            </select>
+          </label>
+          <button type="button" onClick={refresh} disabled={checking}><RefreshCw size={16} />Refresh</button>
+        </div>
+      </div>
+      {checking && <p role="status">Checking project access…</p>}
+      {!checking && !ready && <p role="alert">{issue}</p>}
+      {ready && <FacultyReview key={projectId} data={workspace.data} projectId={projectId}
+        userId={user._id} checking={checking} refresh={refresh} />}
+    </article>
+  );
+}
+
 export default FacultyWorkspacePage;
