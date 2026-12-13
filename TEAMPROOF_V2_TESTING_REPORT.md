@@ -1,7 +1,7 @@
 # TeamProof 2.0 — End-to-End Testing & QA Report
 
 > **Test Date:** December 13, 2026  
-> **Repository:** `TeamProof` (`main` @ `5d2467b`, with local V2 runtime compatibility updates)  
+> **Repository:** `TeamProof` (`main` @ `8d97844727552c3f12be668426928a3766d5d871`, PR #3 merged)  
 > **Environment:** Isolated Local V2 (`teamproof_v2_dev` / `teamproof_v2_test`)
 
 ---
@@ -34,17 +34,17 @@
 
 | Module | Tests Performed | Passed Checks | Failed / Unverified | Bugs Found & Fixed | Remaining Limitations |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| **A. Authentication (`/login`, `/register`, `/api/v1/auth`)** | Vitest (`api.test.js`, `recovery.test.js`) + Live E2E | Weak password rejected (`400`), synthetic registration (`201`), duplicate email rejected, invalid login (`401`), `HttpOnly` cookie `teamproof_v2_session`, `/auth/me` (`200`), logout invalidation (`401` after). | Live browser form interaction not run (see Section E). | None during this cycle. | Password recovery email uses local/transactional adapter rather than live SMTP. |
-| **B. Workspace & Dashboard (`/workspace`, `/dashboard`)** | Vitest (`isolation.test.js`, `authority.test.js`) + Smoke + Live E2E | Project creation (`201`), member addition, dashboard overview (`200`), strict outsider `403` on project/member endpoints. | Live browser navigation/refresh not run (see Section E). | None during this cycle. | None. |
-| **C. Tasks, Milestones & Evidence (`/tasks`, `/evidence`)** | Vitest (`api.test.js`, `isolation.test.js`, `scan.test.js`) + Live E2E | Milestone creation (`201`), task creation/update, member delete blocked (`403`), valid PNG upload (`201`), invalid `.txt` upload rejected (`400`), no self-verification enforced, teammate verification (`201`), protected download (`401` anon, `404` outsider, `200` member). | Live browser drag/UI state not run. | Previously fixed in local setup: `attachment.js` updated to recognize `.local/v2-runtime/` for synthetic screening. | Host ClamAV (`clamd.sock`) is not installed; uses synthetic structural screening in local dev/test. |
-| **D. Contribution Passport (`/passport`)** | Vitest (`passport.test.js`, `passportPagination.test.js`, `sharing.test.js`, `reports.test.js`) + Live E2E | `/passport/me` (`200`), pagination, private-by-default isolation, sharing expiry/revocation, report export/redaction (covered by Vitest). | Live browser UI rendering not run. | None. | None. |
-| **E. Project DNA (`/dna`)** | Vitest (`dna.test.js`, `context.test.js`) + Live E2E | Leader DNA v1 creation (`201`), non-leader DNA write blocked (`403`), immutable version integrity (Vitest). | Live browser UI rendering not run. | None. | None. |
-| **F. Contributions & Attribution (`/contributions`)** | Vitest (`attribution.test.js`, `dispute.test.js`, `recognition.test.js`) + Live E2E | Attribution retrieval (`200`), confirmation, correction, dispute, and self-approval blocks (covered by Vitest). | Live browser UI rendering not run. | None. | None. |
-| **G. Leadership Succession (`/leadership`)** | Vitest (`leadership.test.js`, `commandRecovery.test.js`, `authority.test.js`) + Live E2E | Leadership status (`200`), offer/acceptance/rejection, atomic authority handoff, interrupted transfer recovery (covered by Vitest). | Live browser UI rendering not run. | None. | None. |
-| **H. Project Assistant (`/assistant`)** | Vitest (`assistant.test.js`, `questionProvider.test.js`) + Live E2E | `GET /assistant` confirms `geminiAvailable: false`, `POST /assistant` with `provider: 'local'` returns `200` deterministic fallback (`generated: false`), citation validation (Vitest). | Live Gemini generation not tested (no `GEMINI_API_KEY` configured). | None. | Requires independently configured `GEMINI_API_KEY` for live AI generation. |
-| **I. Artifact Journals (`/evidence/:id/journal`)** | Vitest (`artifactJournal.test.js`, `sourceReview.test.js`, `sourceSuggestion.test.js`) + Live E2E | Research & Planning evidence journal retrieval (`200`), revision history, source review/suggestions (covered by Vitest). | Live browser UI rendering not run. | None. | None. |
-| **J. Faculty Evaluation (`/faculty`)** | Vitest (`evaluation.test.js`, `facultySummary.test.js`) + Live E2E | Student blocked from submitting faculty evaluation (`400`/`403`), outsider blocked from `/faculty-workspace` (`403`), weighted rubrics and revision history (Vitest). | Live browser UI rendering not run. | None. | None. |
-| **K. GitHub (`/github`)** | Vitest (`github.test.js`, `githubFixtures.test.js`, `githubReadOnly.test.js`, `githubPilot.test.js`, `githubStore.test.js`, `githubSync.test.js`) + Live E2E | Fixture mode verified: `/api/v1/github/callback` returns `503`, `/api/v1/github/webhook` returns `503` without live mode, `/github/status` returns `200`. | Live GitHub App sync intentionally disabled. | None. | Live GitHub App webhook/sync requires V2 GitHub App configuration. |
+| **A. Authentication (`/login`, `/register`, `/api/v1/auth`)** | Vitest (`api.test.js`, `recovery.test.js`) + Live E2E + Chrome CDP | Weak password rejected (`400`), synthetic registration (`201`), duplicate email rejected, invalid login (`401`), `HttpOnly` cookie `teamproof_v2_session`, `/auth/me` (`200`), logout invalidation (`401` after), browser login error banner & session persistence. | `/forgot-password` UI submission not clicked in Chrome. | None during this cycle. | Password recovery email uses local/transactional adapter rather than live SMTP. |
+| **B. Workspace & Dashboard (`/workspace`, `/dashboard`)** | Vitest (`isolation.test.js`, `authority.test.js`) + Smoke + Live E2E + Chrome CDP | Project creation (`201`), member addition, dashboard overview (`200`), strict outsider `403`, browser rendering, mobile drawer navigation. | Multi-user UI handoff across 2 browser sessions not run. | Fixed `queryFn` console error in `apps/web/src/pages/useProjectSelection.js`. | None. |
+| **C. Tasks, Milestones & Evidence (`/tasks`, `/evidence`)** | Vitest (`api.test.js`, `isolation.test.js`, `scan.test.js`) + Live E2E + Chrome CDP | Milestone creation (`201`), task creation/update in API & Chrome, member delete blocked (`403`), valid PNG upload (`201`), invalid `.txt` upload rejected (`400`), no self-verification enforced, teammate verification (`201`), protected download (`401` anon, `404` outsider, `200` member). | Multi-user UI peer review click-through not run. | `attachment.js` updated to recognize `.local/v2-runtime/` for synthetic screening. | Host ClamAV (`clamd.sock`) is not installed; uses synthetic structural screening in local dev/test. |
+| **D. Contribution Passport (`/passport`)** | Vitest (`passport.test.js`, `passportPagination.test.js`, `sharing.test.js`, `reports.test.js`) + Live E2E + Chrome CDP | `/passport/me` (`200`), pagination, private-by-default isolation, sharing expiry/revocation, report export/redaction (Vitest), browser rendering (`1440×900`, `390×844`). | Multi-user UI share acceptance not clicked in Chrome. | None. | None. |
+| **E. Project DNA (`/dna`)** | Vitest (`dna.test.js`, `context.test.js`) + Live E2E + Chrome CDP | Leader DNA v1 creation (`201`), non-leader DNA write blocked (`403`), immutable version integrity (Vitest), browser rendering. | Multi-user UI DNA revision approval not clicked in Chrome. | None. | None. |
+| **F. Contributions & Attribution (`/contributions`)** | Vitest (`attribution.test.js`, `dispute.test.js`, `recognition.test.js`) + Live E2E + Chrome CDP | Attribution retrieval (`200`), confirmation, correction, dispute, and self-approval blocks (Vitest), browser rendering. | Multi-user UI confirmation/dispute not clicked in Chrome. | None. | None. |
+| **G. Leadership Succession (`/leadership`)** | Vitest (`leadership.test.js`, `commandRecovery.test.js`, `authority.test.js`) + Live E2E + Chrome CDP | Leadership status (`200`), offer/acceptance/rejection, atomic authority handoff, interrupted transfer recovery (Vitest), browser rendering. | Multi-user UI transfer acceptance not clicked in Chrome. | None. | None. |
+| **H. Project Assistant (`/assistant`)** | Vitest (`assistant.test.js`, `questionProvider.test.js`) + Live E2E + Chrome CDP | `GET /assistant` confirms `geminiAvailable: false`, `POST /assistant` with `provider: 'local'` returns `200` deterministic fallback (`generated: false`), citation validation (Vitest), browser query verified. | Live Gemini generation not tested (no `GEMINI_API_KEY` configured). | None. | Requires independently configured `GEMINI_API_KEY` for live AI generation. |
+| **I. Artifact Journals (`/evidence/:id/journal`)** | Vitest (`artifactJournal.test.js`, `sourceReview.test.js`, `sourceSuggestion.test.js`) + Live E2E | Research & Planning evidence journal retrieval (`200`), revision history, source review/suggestions (Vitest). | Journal UI modal editing not clicked in Chrome. | None. | None. |
+| **J. Faculty Evaluation (`/faculty`)** | Vitest (`evaluation.test.js`, `facultySummary.test.js`) + Live E2E + Chrome CDP | Student blocked from submitting faculty evaluation (`400`/`403`), outsider blocked from `/faculty-workspace` (`403`), weighted rubrics and revision history (Vitest), student view verified in Chrome. | Faculty-role browser rubric submission not clicked in Chrome. | None. | None. |
+| **K. GitHub (`/github`)** | Vitest (`github.test.js`, `githubFixtures.test.js`, `githubReadOnly.test.js`, `githubPilot.test.js`, `githubStore.test.js`, `githubSync.test.js`) + Live E2E + Chrome CDP | Fixture mode verified: `/api/v1/github/callback` returns `503`, `/api/v1/github/webhook` returns `503` without live mode, `/github/status` returns `200`, fixture UI verified in Chrome. | Live GitHub App sync intentionally disabled. | None. | Live GitHub App webhook/sync requires V2 GitHub App configuration. |
 
 ---
 
@@ -59,17 +59,16 @@
 | **File Upload Validation & Path Traversal** | Live E2E + Vitest (`scan.test.js`) | `.txt` upload rejected (`400`); `/uploads/..%2f..%2f.env` blocked; anonymous download denied (`401`). | Passed |
 | **Malware Scanner Fail-Closed** | Vitest (`scan.test.js`) | Unit/integration tests verify fail-closed `503` when daemon is required and unavailable. | Passed (Synthetic) |
 
-**Unverified in live browser:** Visual DOM rendering of security error banners and client-side redirect behavior in an interactive Chrome session.
+**Browser-verified security behaviors:** Protected route redirect to `/login`, login error banner rendering, session persistence on reload, and post-logout redirect were verified in headless Chrome (see `TEAMPROOF_V2_BROWSER_QA_REPORT.md`).
 
 ---
 
 ## E. Browser and Responsive Results
 
-- **Browser Automation Status:** **Not executed (Blocked by environment).**
-  - The browser subagent attempted to connect to Google Chrome via Chrome DevTools and failed with `ENOENT: no such file or directory, open '/Users/tanveersingh/Library/Application Support/Google/Chrome/DevToolsActivePort'`.
-  - Playwright is not installed in `node_modules` or `~/Library/Caches/ms-playwright/`.
-- **Viewports (`1440×900`, `1366×768`, `768×1024`, `390×844`):** Not verified in a live headless/headed browser during this run; no screenshots were captured.
-- **To enable live Chrome E2E & screenshot verification:** Open Google Chrome, navigate to `chrome://inspect/#remote-debugging`, enable remote debugging, and re-run the browser QA pass.
+- **Browser Automation Status:** **Executed via Google Chrome (`--headless=new`, CDP on port `9222`).**
+- **Routes & Viewports:** All **16** routes verified across `1440×900`, `1366×768`, `768×1024`, and `390×844` with **0** horizontal overflow, **0** console errors (after fixing `useProjectSelection.js`), **0** uncaught exceptions, and **0** failed network requests.
+- **Screenshots:** **20** PNG screenshots captured in `docs/testing/screenshots/`.
+- **Details:** See `TEAMPROOF_V2_BROWSER_QA_REPORT.md`.
 
 ---
 
@@ -78,7 +77,7 @@
 1. **GitHub Live Sync Disabled:** `GITHUB_MODE=fixture` is active; live GitHub App callbacks and webhooks return `503`.
 2. **Gemini AI Live Generation:** No `GEMINI_API_KEY` is configured (`geminiAvailable: false`); Project Assistant runs in deterministic local fallback mode.
 3. **Production Infrastructure:** Transactional SMTP email, host ClamAV (`clamd.sock`), HTTPS, and hosted MongoDB/storage are not configured in this local environment.
-4. **Live Browser / Responsive Coverage:** Interactive Chrome DOM, console, and multi-viewport visual checks could not run because Chrome remote debugging was disabled.
+4. **Remaining Untested UI Flows:** Multi-user UI handoffs across two simultaneous browser sessions, `/forgot-password` UI submission, and Safari/Firefox/physical mobile devices were not tested.
 
 ---
 
@@ -86,4 +85,4 @@
 
 **READY WITH KNOWN LIMITATIONS**
 
-All backend, security, database-isolation, build, smoke, and automated regression checks (`36/36` files, `270/270` tests, `13/13` live E2E API/IDOR checks) passed against the running local stack (`127.0.0.1:5192` / `127.0.0.1:5092` / `127.0.0.1:27292`). Live interactive browser/responsive verification remains unexecuted until Chrome remote debugging is enabled, and live Gemini/GitHub/ClamAV integrations remain in their expected local fixture/fallback modes.
+All backend, security, database-isolation, build, smoke, automated regression (`36/36` files, `270/270` tests), live E2E API/IDOR (`13/13`), and headless Chrome browser QA checks (`16/16` routes, `4` viewports, `20` screenshots) passed against the running local stack (`127.0.0.1:5192` / `127.0.0.1:5092` / `127.0.0.1:27292`). Live Gemini/GitHub/ClamAV/SMTP integrations remain in their expected local fixture/fallback modes.

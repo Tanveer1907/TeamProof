@@ -1,0 +1,58 @@
+name: TeamProof 2.0 CI
+
+on:
+  push:
+    branches:
+      - main
+      - kartikyawork
+  pull_request:
+    branches:
+      - main
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Initialize isolated V2 runtime and environment
+        run: |
+          mkdir -p .local/v2-runtime/data .local/v2-runtime/uploads .local/v2-runtime/test-uploads
+          chmod 700 .local/v2-runtime/data .local/v2-runtime/uploads .local/v2-runtime/test-uploads
+          node scripts/init.mjs
+
+      - name: Start disposable V2 MongoDB service
+        run: |
+          docker run -d --name teamproof-v2-mongo --network host \
+            -v "$PWD/.local/v2-runtime/data:$PWD/.local/v2-runtime/data" \
+            mongo:7.0 \
+            mongod --bind_ip 127.0.0.1 --port 27292 --nounixsocket --dbpath "$PWD/.local/v2-runtime/data"
+          for i in $(seq 1 30); do
+            if node scripts/check.mjs >/dev/null 2>&1; then
+              echo "Disposable V2 MongoDB ready"
+              break
+            fi
+            sleep 1
+          done
+          node scripts/check.mjs
+
+      - name: Build shared, API, and web packages
+        run: npm run build
+
+      - name: Run automated test suite
+        run: npm test
+
+      - name: Cleanup disposable MongoDB container
+        if: always()
+        run: docker rm -f teamproof-v2-mongo >/dev/null 2>&1 || true

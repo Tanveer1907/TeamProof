@@ -1,9 +1,10 @@
 # TeamProof 2.0 — Complete Historical Handover & Context Reference
 
 > **Status:** Knowledge-Transfer Context Document  
+> **Target Branch:** `main` (`8d97844727552c3f12be668426928a3766d5d871`, PR #3 merged)  
 > **Handover Branch:** `kartikyawork`  
 > **Previous Developer:** Kartikya Sokhal  
-> **Purpose:** Self-contained historical context and architectural reference for future authorized TeamProof 2.0 development.
+> **Purpose:** Self-contained historical context and architectural reference for TeamProof 2.0 development.
 
 ---
 
@@ -153,7 +154,15 @@ The following modules and capabilities were reportedly implemented during the Ve
 | Orphaned evidence files | 0 |
 
 - Genuine Gemini generation was reportedly verified across all 14 assistant purposes using controlled synthetic test data.
-- Historical local checkpoints (such as `41a1c45`, `f4739e8`, `8f26329`, `91208f6`, `636d3ce`, `71b71c9`, `ea1c80a`, `4f461e5`, `eda92ec`, `63b1ac4`, `4751a03`, `568ec5a`, `be65224`) and previous developer machine paths (`/Users/kartikyasokhal/Downloads/MYPLACE/TeamProof/...`) are **historical references only** and must not be checked out, restored, or configured in the new workspace.
+- Historical local checkpoints (such as `41a1c45`, `f4739e8`, `8f26329`, `91208f6`, `636d3ce`, `71b71c9`, `ea1c80a`, `4f461e5`, `eda92ec`, `63b1ac4`, `4751a03`, `568ec5a`, `be65224`) and previous developer local workspace paths are **historical references only** and must not be checked out, restored, or configured in the current workspace.
+
+### 6.2 Independently Verified Current Results (`main` @ `8d97844`)
+- `node scripts/check.mjs`: Passed (`teamproof_v2_dev` on `127.0.0.1:27292`).
+- `npm run build`: Passed (`packages/shared`, `apps/api`, `apps/web`).
+- `npm test`: **36 / 36** test files passed, **270 / 270** tests passed.
+- `node scripts/smoke.mjs`: Passed.
+- Live E2E API & IDOR checks: **13 / 13** passed.
+- Chrome Headless CDP Browser QA: **16 / 16** routes verified across 4 viewports with **20** screenshots in `docs/testing/screenshots/`.
 
 ---
 
