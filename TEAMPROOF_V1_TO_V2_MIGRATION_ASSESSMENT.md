@@ -132,10 +132,31 @@ To support MongoDB Atlas for TeamProof 2.0 in the next phase **without risking T
 
 ---
 
-## 7. Missing V1 Information Required Before Execution
+## 7. Real Migration Gate & Remaining Blockers
 
-Before executing any real migration (once separately authorized), an operator must inspect the live V1 `teamproof` database (read-only) to confirm:
-1. **Exact record counts** for the 4 student accounts: `Project`s, `Membership`s, `Milestone`s, `Task`s, `Evidence`s, `EvidenceReview`s, `Notification`s, `Activity`s, and `GitHubActivity`s.
-2. **Actual attachment inventory:** Which `Evidence.fileUrl` files exist in `apps/api/uploads/`, their file extensions (e.g., whether any `.txt` files exist alongside `.png`/`.pdf`), and their sizes.
-3. **GitHub App target decision:** Whether V2 will temporarily link to the existing V1 GitHub App (`5904331`) or wait for a dedicated V2 GitHub App before migrating `githubConnection` and `GitHubInstallation`.
-4. **Target V2 database:** Provisioning of the separate `teamproof_v2` Atlas database and scoped credentials.
+Before executing `node scripts/migrate-v1-to-v2.mjs --execute`:
+
+| Gate Item | Status | Notes |
+| :--- | :--- | :--- |
+| 1. V1 read-only audit completed | **DONE** | See `TEAMPROOF_V1_READ_ONLY_AUDIT.md` (4 users, 1 project, 5 tasks, 3 evidences, 0 orphans). |
+| 2. Synthetic rehearsal passed | **DONE** | `apps/api/test/migration.test.js` (4/4 tests: dry-run, Argon2 login, idempotency, attachment guard). |
+| 3. Separate V2 Atlas DB (`teamproof_v2`) | **BLOCKED (Manual)** | Create a dedicated Atlas DB user scoped only to `teamproof_v2` and save its TLS URI in `.env.v2.atlas` (`chmod 600`). |
+| 4. Four account identities mapped | **DONE** | 4/4 unique emails, 4/4 `argon2id` hashes compatible with V2. |
+| 5. Attachment inventory reconciled | **NEEDS DECISION** | `EV-01`, `EV-02`, `EV-03` failed V2 structural PDF screening (either re-export as static PDFs or pass `--clear-unsupported-attachments`). |
+| 6. V1 backup & rollback verified | **DONE** | V1 `teamproof` remains read-only and untouched. |
+| 7. Zero unresolved critical issues | **PENDING #3 & #5** | Real cutover halted at Phase 6 Gate until #3 and #5 are resolved by the owner. |
+
+### Exact `.env.v2.atlas` Setup Instructions (When Ready)
+1. In MongoDB Atlas → **Database Access**, create a new user scoped **Read and write to any database / `readWrite` on `teamproof_v2` only** (never grant access to `teamproof`).
+2. Create `.env.v2.atlas` at the repository root (already gitignored by `.env*`) with `chmod 600 .env.v2.atlas`:
+   ```env
+   MONGODB_URI=mongodb+srv://<v2_user>:<v2_password>@<cluster-host>/teamproof_v2?retryWrites=true&w=majority
+   ```
+3. Dry-run first:
+   ```bash
+   node scripts/migrate-v1-to-v2.mjs
+   ```
+4. Execute only after reviewing dry-run output:
+   ```bash
+   node scripts/migrate-v1-to-v2.mjs --execute
+   ```

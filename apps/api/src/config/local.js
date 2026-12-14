@@ -66,3 +66,29 @@ export function approvedUri(uri) {
   if (uri !== undefined && uri !== expected) stop();
   return expected;
 }
+
+const atlasStop = (reason) => { throw new Error(`Unsafe V2 Atlas target: ${reason}`); };
+
+export function validateAtlasV2Uri(uri) {
+  if (process.env.NODE_ENV === 'test' || process.env.VITEST === 'true') {
+    atlasStop('Atlas connections are disabled during tests.');
+  }
+  if (typeof uri !== 'string' || !uri.trim()) atlasStop('MONGODB_URI missing.');
+  const trimmed = uri.trim();
+  const hasTls = trimmed.startsWith('mongodb+srv://') || /[?&](tls|ssl)=true(?:&|$)/i.test(trimmed);
+  if (!hasTls) atlasStop('TLS is required for Atlas V2.');
+  const dbName = trimmed.split('?')[0].replace(/\/+$/, '').split('/').at(-1);
+  if (dbName !== 'teamproof_v2') {
+    atlasStop(`Database must strictly be "teamproof_v2", got "${dbName || '(none)'}".`);
+  }
+  return trimmed;
+}
+
+export function resolveAtlasV2Uri() {
+  const atlasFile = root + '/.env.v2.atlas';
+  if (!existsSync(atlasFile) || !lstatSync(atlasFile).isFile() || (lstatSync(atlasFile).mode & 0o077)) {
+    atlasStop('Missing or insecure .env.v2.atlas (must be mode 0600).');
+  }
+  const atlasConfig = dotenv.parse(readFileSync(atlasFile));
+  return validateAtlasV2Uri(atlasConfig.MONGODB_URI);
+}
