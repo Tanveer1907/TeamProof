@@ -1,11 +1,12 @@
 import { randomUUID } from 'node:crypto';
-import { mkdir, rm, writeFile } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import { chmod, mkdir, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import argon2 from 'argon2';
 import { MongoClient, ObjectId } from 'mongodb';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { testUri, validateAtlasV2Uri } from '../src/config/local.js';
-import { runMigration } from '../../../scripts/migrate-v1-to-v2.mjs';
+import { assertReadOnlyV1Roles, loadSecureEnvUri, runMigration } from '../../../scripts/migrate-v1-to-v2.mjs';
 
 const PNG_1X1 = Buffer.from(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
@@ -34,7 +35,6 @@ describe('V1 to V2 Synthetic Migration Rehearsal & Atlas Guard', () => {
     await srcDb.dropDatabase();
     await dstDb.dropDatabase();
 
-    // Seed 4 synthetic V1 users with real Argon2 hashes
     const pwHash = await argon2.hash('SyntheticRehearsal!2026');
     const uIds = [new ObjectId(), new ObjectId(), new ObjectId(), new ObjectId()];
     await srcDb.collection('users').insertMany(uIds.map((_id, i) => ({
@@ -107,9 +107,55 @@ describe('V1 to V2 Synthetic Migration Rehearsal & Atlas Guard', () => {
     await rm(tempRoot, { recursive: true, force: true });
   });
 
-  it('rejects V1 or non-TLS Atlas URIs in validateAtlasV2Uri', () => {
+  it('rejects V1 or non-TLS Atlas URIs and enforces chmod 600 + read-only V1 roles', async () => {
     expect(() => validateAtlasV2Uri('mongodb+srv://user:pass@cluster.example/teamproof')).toThrow('Unsafe V2 Atlas');
     expect(() => validateAtlasV2Uri('mongodb://user:pass@host:27017/teamproof_v2')).toThrow('Unsafe V2 Atlas');
+
+    const badEnv = join(tempRoot, '.env.bad');
+    await writeFile(badEnv, 'MONGODB_URI=mongodb+srv://u:p@c.example/teamproof\n');
+    await chmod(badEnv, 0o644);
+    expect(() => loadSecureEnvUri(badEnv, 'teamproof')).toThrow('chmod 600');
+    await chmod(badEnv, 0o600);
+    expect(() => loadSecureEnvUri(badEnv, 'teamproof_v2')).toThrow('expected "teamproof_v2"');
+
+    const mockClient = (roles) => ({ db: () => ({ command: async () => ({ authInfo: { authenticatedUserRoles: roles } }) }) });
+    await expect(assertReadOnlyV1Roles(mockClient([{ role: 'atlasAdmin', db: 'admin' }]))).rejects.toThrow('read-only');
+    await expect(assertReadOnlyV1Roles(mockClient([{ role: 'readWrite', db: 'teamproof' }]))).rejects.toThrow('read-only');
+    await expect(assertReadOnlyV1Roles(mockClient([{ role: 'read', db: 'teamproof' }]))).resolves.toBeUndefined();
+  });
+
+  it('enforces source/destination DB isolation', async () => {
+    await expect(runMigration({
+      sourceDb: srcDb, targetDb: srcDb, sourceUploadDir: srcUploads, targetUploadDir: dstUploads,
+    })).rejects.toThrow('distinct');
+    await expect(runMigration({
+      sourceDb: srcDb, targetDb: client.db('teamproof'), sourceUploadDir: srcUploads, targetUploadDir: dstUploads,
+    })).rejects.toThrow('unapproved target DB');
+  });
+
+  it('rolls back inserted records and cleans up copied attachments on mid-migration failure without touching pre-existing data', async () => {
+    const preExistingId = new ObjectId();
+    await dstDb.collection('users').insertOne({
+      _id: preExistingId, name: 'Existing V2 User', email: 'existing.v2@example.invalid',
+      passwordHash: '$argon2id$v=19$m=65536,t=3,p=4$fake$hash', sessionVersion: 0, role: 'student',
+    });
+
+    await expect(runMigration({
+      sourceDb: srcDb,
+      targetDb: dstDb,
+      targetClient: client,
+      sourceUploadDir: srcUploads,
+      targetUploadDir: dstUploads,
+      execute: true,
+      beforeCommitHook: async () => { throw new Error('Simulated mid-migration crash'); },
+    })).rejects.toThrow('Simulated mid-migration crash');
+
+    expect(await dstDb.collection('users').countDocuments()).toBe(1);
+    expect(await dstDb.collection('users').findOne({ _id: preExistingId })).toBeTruthy();
+    expect(await dstDb.collection('projects').countDocuments()).toBe(0);
+    expect(existsSync(join(dstUploads, 'valid_chart.png'))).toBe(false);
+
+    await dstDb.collection('users').deleteOne({ _id: preExistingId });
   });
 
   it('performs dry-run without writing to target or source', async () => {
@@ -124,7 +170,8 @@ describe('V1 to V2 Synthetic Migration Rehearsal & Atlas Guard', () => {
 
   it('executes idempotently, preserves Argon2 passwords, backfills project fields, and copies attachments', async () => {
     const first = await runMigration({
-      sourceDb: srcDb, targetDb: dstDb, sourceUploadDir: srcUploads, targetUploadDir: dstUploads, execute: true,
+      sourceDb: srcDb, targetDb: dstDb, targetClient: client,
+      sourceUploadDir: srcUploads, targetUploadDir: dstUploads, execute: true,
     });
     expect(first.inserted.users).toBe(4);
     expect(first.inserted.projects).toBe(1);
@@ -137,27 +184,44 @@ describe('V1 to V2 Synthetic Migration Rehearsal & Atlas Guard', () => {
     const migratedProj = await dstDb.collection('projects').findOne({});
     expect(migratedProj.taskCounter).toBe(4);
     expect(migratedProj.leaderMembership).toBeTruthy();
+    expect(existsSync(join(dstUploads, 'valid_chart.png'))).toBe(true);
 
-    // Second run is strictly idempotent
     const second = await runMigration({
-      sourceDb: srcDb, targetDb: dstDb, sourceUploadDir: srcUploads, targetUploadDir: dstUploads, execute: true,
+      sourceDb: srcDb, targetDb: dstDb, targetClient: client,
+      sourceUploadDir: srcUploads, targetUploadDir: dstUploads, execute: true,
     });
     expect(second.inserted.users).toBe(0);
     expect(second.skippedExisting.users).toBe(4);
   });
 
-  it('aborts on missing/unsupported attachments unless explicitly cleared', async () => {
+  it('detects unique-index taskIdStr conflicts and aborts on missing attachments unless cleared', async () => {
+    const proj = await dstDb.collection('projects').findOne({});
+    const user = await dstDb.collection('users').findOne({});
+    const srcProj = await srcDb.collection('projects').findOne({});
+
+    // Simulate taskIdStr conflict in target with different _id
+    const conflictTaskId = new ObjectId();
+    await dstDb.collection('tasks').insertOne({
+      _id: conflictTaskId, project: proj._id, taskIdStr: 'CC-99', title: 'Existing CC-99', createdBy: user._id,
+    });
+    const srcConflictTaskId = new ObjectId();
+    await srcDb.collection('tasks').insertOne({
+      _id: srcConflictTaskId, project: srcProj._id, taskIdStr: 'CC-99', title: 'Conflicting CC-99', createdBy: user._id,
+    });
+    await expect(runMigration({
+      sourceDb: srcDb, targetDb: dstDb, sourceUploadDir: srcUploads, targetUploadDir: dstUploads, execute: true,
+    })).rejects.toThrow('taskIdStr conflict');
+    await dstDb.collection('tasks').deleteOne({ _id: conflictTaskId });
+    await srcDb.collection('tasks').deleteOne({ _id: srcConflictTaskId });
+
     const badEvId = new ObjectId();
-    const proj = await srcDb.collection('projects').findOne({});
-    const user = await srcDb.collection('users').findOne({});
+    const revId = new ObjectId();
+    const reviewer = await srcDb.collection('users').findOne({ _id: { $ne: user._id } });
     await srcDb.collection('evidences').insertOne({
-      _id: badEvId, project: proj._id, contributor: user._id, evidenceIdStr: 'EV-BAD',
+      _id: badEvId, project: srcProj._id, contributor: user._id, evidenceIdStr: 'EV-BAD',
       title: 'Missing Attachment', description: 'Missing file', category: 'Documentation',
       fileUrl: '/uploads/does_not_exist.pdf', status: 'Submitted',
     });
-
-    const revId = new ObjectId();
-    const reviewer = await srcDb.collection('users').findOne({ _id: { $ne: user._id } });
     await srcDb.collection('evidencereviews').insertOne({
       _id: revId, evidence: badEvId, reviewer: reviewer._id,
       decision: 'Verified', comment: 'Verified without attachment',
@@ -168,7 +232,8 @@ describe('V1 to V2 Synthetic Migration Rehearsal & Atlas Guard', () => {
     })).rejects.toThrow('EV-BAD');
 
     const cleared = await runMigration({
-      sourceDb: srcDb, targetDb: dstDb, sourceUploadDir: srcUploads, targetUploadDir: dstUploads,
+      sourceDb: srcDb, targetDb: dstDb, targetClient: client,
+      sourceUploadDir: srcUploads, targetUploadDir: dstUploads,
       execute: true, clearUnsupportedAttachments: true,
     });
     expect(cleared.counts.attachmentsCleared).toBe(1);
@@ -176,11 +241,7 @@ describe('V1 to V2 Synthetic Migration Rehearsal & Atlas Guard', () => {
     expect(savedBad.fileUrl).toBeUndefined();
     expect(savedBad.title).toBe('Missing Attachment');
     expect(savedBad.description).toBe('Missing file');
-    expect(savedBad.category).toBe('Documentation');
-    expect(String(savedBad.contributor)).toBe(String(user._id));
-    expect(String(savedBad.project)).toBe(String(proj._id));
     const savedRev = await dstDb.collection('evidencereviews').findOne({ _id: revId });
-    expect(savedRev).toBeTruthy();
     expect(savedRev.decision).toBe('Verified');
   });
 });

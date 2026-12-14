@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { constants } from 'node:fs';
+import { constants, existsSync, lstatSync, readFileSync } from 'node:fs';
 import { lstat, mkdir, open, readFile, rename, rm } from 'node:fs/promises';
 import { extname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -75,7 +75,7 @@ async function copyVerifiedAttachment(plan, targetUploadDir) {
   const existing = await lstat(destPath).catch(() => null);
   if (existing) {
     const existingHash = createHash('sha256').update(await readFile(destPath)).digest('hex');
-    if (existingHash === plan.sha256) return { copied: false, sha256: existingHash };
+    if (existingHash === plan.sha256) return { copied: false, destPath, sha256: existingHash };
     throw new Error(`Destination attachment collision on ${plan.filename}`);
   }
   const tmpPath = join(targetUploadDir, `.tmp-${process.pid}-${Date.now()}-${plan.filename}`);
@@ -91,7 +91,7 @@ async function copyVerifiedAttachment(plan, targetUploadDir) {
     throw new Error(`SHA-256 verification failed after copying ${plan.filename}`);
   }
   await rename(tmpPath, destPath);
-  return { copied: true, sha256: verifyHash };
+  return { copied: true, destPath, sha256: verifyHash };
 }
 
 function parseMaxTaskCounter(tasks) {
@@ -103,6 +103,35 @@ function parseMaxTaskCounter(tasks) {
   return Math.max(max, tasks.length);
 }
 
+export function loadSecureEnvUri(filePath, expectedDbName) {
+  if (!existsSync(filePath)) {
+    throw new Error(`Missing required environment file: ${filePath}`);
+  }
+  const st = lstatSync(filePath);
+  if (!st.isFile() || (st.mode & 0o077)) {
+    throw new Error(`Insecure permissions on ${filePath} (must be chmod 600).`);
+  }
+  const parsed = dotenv.parse(readFileSync(filePath));
+  const uri = String(parsed.MONGODB_URI || '').trim();
+  if (!uri) throw new Error(`MONGODB_URI is missing in ${filePath}`);
+  const dbName = uri.split('?')[0].replace(/\/+$/, '').split('/').at(-1);
+  if (dbName !== expectedDbName) {
+    throw new Error(`Invalid database target in ${filePath}: expected "${expectedDbName}", got "${dbName || '(none)'}".`);
+  }
+  return uri;
+}
+
+export async function assertReadOnlyV1Roles(sourceClient) {
+  const status = await sourceClient.db('admin').command({ connectionStatus: 1 });
+  const roles = status?.authInfo?.authenticatedUserRoles || [];
+  const hasWriteOrAdmin = roles.some(r =>
+    r.role !== 'read' || (r.db !== 'teamproof')
+  );
+  if (roles.length === 0 || hasWriteOrAdmin) {
+    throw new Error(`V1 connection is not strictly scoped read-only on "teamproof": ${JSON.stringify(roles)}`);
+  }
+}
+
 /**
  * Controlled, idempotent V1 -> V2 migration.
  * Dry-run by default unless execute === true. Never writes to sourceDb.
@@ -110,13 +139,18 @@ function parseMaxTaskCounter(tasks) {
 export async function runMigration({
   sourceDb,
   targetDb,
+  targetClient = null,
   sourceUploadDir,
   targetUploadDir,
   execute = false,
   clearUnsupportedAttachments = false,
+  beforeCommitHook = null,
 }) {
   if (sourceDb.databaseName === targetDb.databaseName) {
     throw new Error('Source and target databases must be distinct.');
+  }
+  if (!['teamproof', 'teamproof_v1_rehearsal_src'].includes(sourceDb.databaseName)) {
+    throw new Error(`Refusing migration from unapproved source DB "${sourceDb.databaseName}".`);
   }
   if (!['teamproof_v2', 'teamproof_v2_rehearsal'].includes(targetDb.databaseName)) {
     throw new Error(`Refusing migration to unapproved target DB "${targetDb.databaseName}".`);
@@ -153,7 +187,7 @@ export async function runMigration({
     userIds.add(String(u._id));
   }
 
-  // 2. Validate relational integrity
+  // 2. Validate relational integrity & unique keys
   const projectIds = new Set(projects.map(p => String(p._id)));
   const taskIds = new Set(tasks.map(t => String(t._id)));
   const evidenceIds = new Set(evidences.map(e => String(e._id)));
@@ -164,10 +198,18 @@ export async function runMigration({
     if (!userIds.has(String(m.user)) || !projectIds.has(String(m.project))) {
       throw new Error(`Orphan membership ${m._id}`);
     }
+    const dupMem = await targetDb.collection('memberships').findOne({ project: m.project, user: m.user });
+    if (dupMem && String(dupMem._id) !== String(m._id)) {
+      throw new Error(`Target DB membership conflict for project ${m.project}`);
+    }
   }
   for (const t of tasks) {
     if (!projectIds.has(String(t.project))) throw new Error(`Orphan task ${t._id}`);
     if (t.assignee && !userIds.has(String(t.assignee))) throw new Error(`Orphan task assignee on ${t._id}`);
+    const dupTask = await targetDb.collection('tasks').findOne({ project: t.project, taskIdStr: t.taskIdStr });
+    if (dupTask && String(dupTask._id) !== String(t._id)) {
+      throw new Error(`Target DB taskIdStr conflict (${t.taskIdStr}) on project ${t.project}`);
+    }
   }
   for (const ev of evidences) {
     if (!projectIds.has(String(ev.project)) || !userIds.has(String(ev.contributor))) {
@@ -256,12 +298,6 @@ export async function runMigration({
 
   if (!execute) return summary;
 
-  // 5. Copy attachments first (atomic, no overwrite)
-  for (const plan of attachmentPlans) {
-    await copyVerifiedAttachment(plan, targetUploadDir);
-  }
-
-  // 6. Idempotent insert-if-absent into targetDb
   const collections = [
     ['users', preparedUsers],
     ['projects', preparedProjects],
@@ -275,40 +311,99 @@ export async function runMigration({
     ['githubactivities', ghActivities],
   ];
 
-  for (const [colName, docs] of collections) {
-    let ins = 0;
-    let skip = 0;
-    const col = targetDb.collection(colName);
-    for (const doc of docs) {
-      const exists = await col.findOne({ _id: doc._id }, { projection: { _id: 1 } });
-      if (exists) {
-        skip++;
-      } else {
-        await col.insertOne(doc);
-        ins++;
-      }
+  // 5. Copy attachments first and track newly written files for failure cleanup
+  const copiedFiles = [];
+  try {
+    for (const plan of attachmentPlans) {
+      const res = await copyVerifiedAttachment(plan, targetUploadDir);
+      if (res.copied) copiedFiles.push(res.destPath);
     }
-    summary.inserted[colName] = ins;
-    summary.skippedExisting[colName] = skip;
-  }
 
-  return summary;
+    const applyWrites = async (session) => {
+      const opts = session ? { session } : {};
+      const inserted = {};
+      const skippedExisting = {};
+      const insertedIds = new Map();
+      try {
+        for (const [colName, docs] of collections) {
+          let ins = 0;
+          let skip = 0;
+          const col = targetDb.collection(colName);
+          const colInserted = [];
+          for (const doc of docs) {
+            const exists = await col.findOne({ _id: doc._id }, { projection: { _id: 1 }, ...opts });
+            if (exists) {
+              skip++;
+            } else {
+              await col.insertOne(doc, opts);
+              colInserted.push(doc._id);
+              ins++;
+            }
+          }
+          if (colInserted.length) insertedIds.set(colName, colInserted);
+          inserted[colName] = ins;
+          skippedExisting[colName] = skip;
+        }
+        if (beforeCommitHook) await beforeCommitHook({ insertedIds, session });
+        return { inserted, skippedExisting };
+      } catch (err) {
+        if (!session) {
+          for (const [colName, ids] of insertedIds.entries()) {
+            await targetDb.collection(colName).deleteMany({ _id: { $in: ids } });
+          }
+        }
+        throw err;
+      }
+    };
+
+    let writeStats;
+    if (targetClient) {
+      const session = targetClient.startSession();
+      try {
+        await session.withTransaction(async () => {
+          writeStats = await applyWrites(session);
+        });
+      } catch (err) {
+        const msg = String(err?.message || '');
+        if (err?.code === 20 || /Transaction numbers are only allowed on a replica set/i.test(msg)) {
+          writeStats = await applyWrites(null);
+        } else {
+          throw err;
+        }
+      } finally {
+        await session.endSession();
+      }
+    } else {
+      writeStats = await applyWrites(null);
+    }
+
+    summary.inserted = writeStats.inserted;
+    summary.skippedExisting = writeStats.skippedExisting;
+    return summary;
+  } catch (err) {
+    for (const file of copiedFiles) {
+      await rm(file, { force: true }).catch(() => {});
+    }
+    throw err;
+  }
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const args = new Set(process.argv.slice(2));
   const execute = args.has('--execute');
   const clearUnsupportedAttachments = args.has('--clear-unsupported-attachments');
-  const v1Env = dotenv.parse(await readFile('apps/api/.env'));
-  const v2Env = dotenv.parse(await readFile('.env.v2.atlas'));
-  const sourceClient = new MongoClient(v1Env.MONGODB_URI, { serverSelectionTimeoutMS: 15000 });
-  const targetClient = new MongoClient(v2Env.MONGODB_URI, { serverSelectionTimeoutMS: 15000 });
+  const v1Uri = loadSecureEnvUri('.env.v1.readonly', 'teamproof');
+  const v2Uri = loadSecureEnvUri('.env.v2.atlas', 'teamproof_v2');
+  const sourceClient = new MongoClient(v1Uri, { serverSelectionTimeoutMS: 15000 });
+  const targetClient = new MongoClient(v2Uri, { serverSelectionTimeoutMS: 15000 });
   try {
     await sourceClient.connect();
+    await assertReadOnlyV1Roles(sourceClient);
     await targetClient.connect();
     const res = await runMigration({
-      sourceDb: sourceClient.db(),
+      sourceDb: sourceClient.db('teamproof'),
       targetDb: targetClient.db('teamproof_v2'),
+      targetClient,
       sourceUploadDir: 'apps/api/uploads',
       targetUploadDir: '.local/v2-runtime/uploads',
       execute,
