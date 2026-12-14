@@ -156,6 +156,13 @@ describe('V1 to V2 Synthetic Migration Rehearsal & Atlas Guard', () => {
       fileUrl: '/uploads/does_not_exist.pdf', status: 'Submitted',
     });
 
+    const revId = new ObjectId();
+    const reviewer = await srcDb.collection('users').findOne({ _id: { $ne: user._id } });
+    await srcDb.collection('evidencereviews').insertOne({
+      _id: revId, evidence: badEvId, reviewer: reviewer._id,
+      decision: 'Verified', comment: 'Verified without attachment',
+    });
+
     await expect(runMigration({
       sourceDb: srcDb, targetDb: dstDb, sourceUploadDir: srcUploads, targetUploadDir: dstUploads, execute: true,
     })).rejects.toThrow('EV-BAD');
@@ -167,5 +174,13 @@ describe('V1 to V2 Synthetic Migration Rehearsal & Atlas Guard', () => {
     expect(cleared.counts.attachmentsCleared).toBe(1);
     const savedBad = await dstDb.collection('evidences').findOne({ _id: badEvId });
     expect(savedBad.fileUrl).toBeUndefined();
+    expect(savedBad.title).toBe('Missing Attachment');
+    expect(savedBad.description).toBe('Missing file');
+    expect(savedBad.category).toBe('Documentation');
+    expect(String(savedBad.contributor)).toBe(String(user._id));
+    expect(String(savedBad.project)).toBe(String(proj._id));
+    const savedRev = await dstDb.collection('evidencereviews').findOne({ _id: revId });
+    expect(savedRev).toBeTruthy();
+    expect(savedRev.decision).toBe('Verified');
   });
 });
