@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   CircleDot, ExternalLink, GitBranch, GitCommitVertical, GitPullRequest,
@@ -6,6 +6,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext.jsx';
 import { api } from '../services/api.js';
+import { usePinnedProject } from './useProjectSelection.js';
 import { GitHubReview } from './GitHubReview.jsx';
 import './github-fixtures.css';
 
@@ -312,25 +313,22 @@ function LiveConnectionPanel({ projectId, currentUserId, statusData, activities,
 
 export function GitHubActivityPage() {
   const { user } = useAuth();
-  const [selected, setSelected] = useState('');
   const [type, setType] = useState('all');
   const [author, setAuthor] = useState('all');
   const client = useQueryClient();
-  const [review, setReview] = useState(false);
+  const [showReview, setReview] = useState(false);
 
   const projects = useQuery({
     ...options,
     queryKey: ['github-fixture', user._id, 'projects'],
     queryFn: async ({ signal }) => {
       const { data } = await api.get('/projects', { signal, timeout: 10000 });
-      return data.projects.map(({ _id, title }) => ({ id: _id, title }));
+      return data.projects.map(({ _id, title }) => ({ _id, title }));
     },
   });
-  const id = selected || projects.data?.[0]?.id;
-  useEffect(() => {
-    if (!selected && id) setSelected(id);
-  }, [selected, id]);
-  const available = projects.isSuccess && projects.data.some(item => item.id === id);
+  const [current, setSelected] = usePinnedProject(projects.data);
+  const id = current?._id;
+  const available = projects.isSuccess && Boolean(id);
 
   const status = useQuery({
     ...options,
@@ -342,6 +340,7 @@ export function GitHubActivityPage() {
     },
   });
 
+  const review = Boolean(status.data?.fixture && showReview);
   const historical = status.data?.historical;
   const isLive = status.data ? status.data.fixture === false : false;
   const connected = Boolean(status.data?.connected);
@@ -349,7 +348,7 @@ export function GitHubActivityPage() {
   const activity = useQuery({
     ...options,
     queryKey: ['github-fixture', user._id, id, type, isLive ? 100 : 50],
-    enabled: available && !review,
+    enabled: available && status.isSuccess && !review,
     queryFn: async ({ signal }) => {
       const { data } = await api.get('/projects/' + id + '/github/activity', {
         signal, timeout: 10000, params: { type, limit: isLive ? 100 : 50 },
@@ -374,27 +373,30 @@ export function GitHubActivityPage() {
     if (review) client.invalidateQueries({ queryKey: ['github-fixture', user._id, id, 'review'] });
     projects.refetch();
     if (available) status.refetch();
-    if (available && !review) activity.refetch();
+    if (available && status.isSuccess && !review) activity.refetch();
   }
 
   return (
     <article className="gh-fixtures">
       <header>
         <h1><GitBranch size={25} aria-hidden="true" /> GitHub activity</h1>
-        <span>{!status.data ? 'Checking integration' : historical ? 'Historical activity · Sync unavailable' : isLive ? (connected ? 'Connected' : 'Live mode · Not connected') : 'Local fixtures'}</span>
+        {available && <span>{status.isError ? 'Status unavailable' : !status.data ? 'Checking integration'
+          : historical ? 'Saved activity' : isLive ? (connected ? 'Connected' : 'Disconnected') : 'Local fixtures'}</span>}
       </header>
-      <p>
-        {!status.data ? 'Checking GitHub status.' : historical ? 'Showing previously saved GitHub events. Live synchronization is temporarily unavailable.' : isLive
-          ? 'Real commits, pull requests, and issues synced from your connected GitHub repository. Commit counts alone do not establish contribution credit.'
-          : 'Explore sample repository events. Live sync is off. These records don’t establish authorship or award contribution credit.'}
-      </p>
+      {available && status.isSuccess && (
+        <p>{historical
+          ? 'Live sync is disabled on this server. Refresh reloads saved events. A deployment administrator must configure the GitHub App to import new activity.'
+          : isLive
+            ? 'Commit counts alone do not establish contribution credit.'
+            : 'Explore sample repository events. Live sync is off.'}</p>
+      )}
       {!projects.data || projects.isError ? <ReadState query={projects} label="projects" />
         : !projects.data.length ? <p className="gh-message">Create or join a project to view its activity.</p> : (
           <>
-            <div className="gh-mode" role="group" aria-label="Activity view">
+            {status.data?.fixture && <div className="gh-mode" role="group" aria-label="Activity view">
               <button aria-pressed={!review} onClick={() => setReview(false)}>Event list</button>
               <button aria-pressed={review} onClick={() => setReview(true)}>Change review</button>
-            </div>
+            </div>}
             <div className={review ? 'gh-tools gh-review-tools' : 'gh-tools'}>
               <label>Project
                 <select value={available ? id : ''} onChange={event => {
@@ -403,12 +405,12 @@ export function GitHubActivityPage() {
                   setAuthor('all');
                 }}>
                   {!available && <option value="">Select a project</option>}
-                  {projects.data.map(item => <option key={item.id} value={item.id}>{item.title}</option>)}
+                  {projects.data.map(item => <option key={item._id} value={item._id}>{item.title}</option>)}
                 </select>
               </label>
               {!review && (
                 <label>Type
-                  <select value={type} onChange={event => setType(event.target.value)}>
+                  <select value={type} onChange={event => { setType(event.target.value); setAuthor('all'); }}>
                     <option value="all">All activity</option>
                     <option value="commit">Commits</option>
                     <option value="pull_request">Pull requests</option>
@@ -461,6 +463,7 @@ export function GitHubActivityPage() {
             )}
             {!available ? <p className="gh-message" role="alert">Choose an available project.</p>
               : projects.isFetching ? <ReadState query={projects} label="projects" />
+              : !status.isSuccess ? <ReadState query={status} label="GitHub status" />
               : review ? <GitHubReview key={id} projectId={id} /> : (
                 <section className="gh-results" aria-labelledby="gh-feed">
                   <div className="gh-heading"><h2 id="gh-feed">Recent events</h2><span>Up to {isLive ? 100 : 50} · Newest first</span></div>
