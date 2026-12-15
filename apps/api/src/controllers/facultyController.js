@@ -34,7 +34,7 @@ export async function getFacultyWorkspace(req, res, next) {
   const actor = req.user._id;
   const initial = req.projectMembership;
   const denied = () => res.status(403).json({ error: 'Project review access denied' });
-  if (initial.role !== 'owner' && !(initial.role === 'faculty_reviewer' && req.user.role === 'faculty')) {
+  if (initial.role !== 'faculty_reviewer' || req.user.role !== 'faculty') {
     return denied();
   }
   try {

@@ -238,3 +238,12 @@ When the current owner separately authorizes setup and verification:
 6. Run production builds (`npm run build`) and automated tests (`npm test`) in the new environment.
 7. Start backend and frontend locally, initialize synthetic data if required, and verify core workflows end-to-end.
 8. Distinguish between genuine code defects vs. unconfigured external credentials before planning next development priorities.
+
+---
+
+## Current Verified State (December 15, 2026)
+
+- **Branch:** `migration/v1-to-v2-assessment` (`221613a` + 8 uncommitted GitHub integration files, PR #5 open targeting `main`).
+- **V1 → V2 Atlas Migration:** Executed into `teamproof_v2` (4 student accounts, 1 project, 4 memberships, 5 tasks, 3 evidences with dummy attachment references cleared, 3 reviews, 18 activities, 14 notifications, 2 historical GitHub activities).
+- **Live GitHub Integration Restored:** Local V2 supports `GITHUB_MODE=live` with the existing `teamproof` App (`5904331`, Installation `185391120`), paginated commit/PR/issue sync (`29` commits, `5` PRs in `Tanveer1907/TeamProof`), owner-only contributor mapping via `GET /api/v1/projects/:projectId/members`, author summary/filtering, and signed webhook idempotency (PR review events `pull_request_review` remain unimplemented).
+- **Latest Verification:** `node scripts/check.mjs` passed; `npm run build` exited `0`; `npm test` passed **37/37** files and **276/276** tests (`32.98s`, fixture mode); headless Chrome CDP Browser QA passed across `1440×900`, `768×1024`, and `390×844` with `0` console errors and `0` horizontal overflow.

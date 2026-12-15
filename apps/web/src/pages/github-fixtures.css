@@ -222,3 +222,98 @@
   .gh-suggestion :is(input:not([type="checkbox"]), select, textarea) { font-size: 1rem; }
   .gh-suggestion button[type="submit"] { justify-self: stretch; height: auto; min-height: 2.8rem; }
 }
+
+.gh-panel {
+  margin-block: 1rem 1.4rem;
+  padding: 1.15rem 1.35rem;
+  border-radius: 1rem;
+  border: 1px solid var(--color-border);
+  background: var(--color-surface);
+  display: grid;
+  gap: .9rem;
+}
+.gh-panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: .75rem;
+}
+.gh-panel-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: .65rem;
+}
+.gh-panel-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) auto;
+  gap: .75rem;
+  align-items: end;
+}
+.gh-panel label {
+  display: grid;
+  min-width: 0;
+  gap: .35rem;
+  font-size: .82rem;
+  font-weight: 620;
+}
+.gh-panel select,
+.gh-panel input {
+  height: 2.6rem;
+  border-radius: .6rem;
+  padding-inline: .8rem;
+  font-size: .9rem;
+  color: var(--color-text-primary);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border-strong);
+}
+.gh-btn-secondary {
+  background: var(--color-surface-secondary) !important;
+  color: var(--color-text-primary) !important;
+  border: 1px solid var(--color-border-strong) !important;
+}
+.gh-btn-danger {
+  background: #b91c1c !important;
+  color: #fff !important;
+}
+.gh-feedback {
+  padding: .65rem .9rem;
+  border-radius: .6rem;
+  font-size: .84rem;
+  font-weight: 550;
+}
+.gh-feedback-error {
+  background: rgba(220, 38, 38, .12);
+  color: #dc2626;
+  border: 1px solid rgba(220, 38, 38, .3);
+}
+.gh-feedback-ok {
+  background: rgba(16, 185, 129, .12);
+  color: var(--gh-green);
+  border: 1px solid rgba(16, 185, 129, .3);
+}
+.gh-mappings {
+  border-top: 1px solid var(--color-border);
+  padding-top: .9rem;
+  display: grid;
+  gap: .65rem;
+}
+.gh-mapping-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .5rem;
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+.gh-mapping-list li {
+  background: var(--color-surface-secondary);
+  border: 1px solid var(--color-border);
+  border-radius: 999px;
+  padding: .25rem .7rem;
+  font-size: .8rem;
+}
+@media (max-width: 720px) {
+  .gh-panel-grid { grid-template-columns: 1fr; }
+}

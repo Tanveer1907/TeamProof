@@ -49,16 +49,15 @@ async function openAtlas(uri) {
 }
 
 export async function connectDB(uri) {
-  const useAtlas = !testing && process.env.TEAMPROOF_DB_MODE === 'atlas' && uri === undefined;
-  const target = useAtlas ? resolveAtlasV2Uri() : approvedUri(uri);
-  const expectedDb = useAtlas ? 'teamproof_v2' : target.split('/').at(-1);
+  const target = testing ? approvedUri(uri) : resolveAtlasV2Uri();
+  const expectedDb = testing ? target.split('/').at(-1) : 'teamproof_v2';
   if (pending) return pending;
   if (mongoose.connection.readyState !== 0) {
     if (mongoose.connection.readyState !== 1 || mongoose.connection.getClient() !== verifiedClient
       || mongoose.connection.name !== expectedDb) throw new Error('Unexpected database connection');
     return mongoose;
   }
-  pending = (useAtlas ? openAtlas(target) : open(target)).finally(() => { pending = undefined; });
+  pending = (testing ? open(target) : openAtlas(target)).finally(() => { pending = undefined; });
   return pending;
 }
 

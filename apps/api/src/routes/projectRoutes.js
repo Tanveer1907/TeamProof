@@ -128,10 +128,10 @@ projectRouter.post(
 
 projectRouter.use('/:projectId/evaluations', evaluationRouter);
 
-// Faculty Workspace: Strictly restricted to 'faculty_reviewer' and 'owner'. Ordinary members cannot access.
+// Faculty Workspace: Strictly restricted to 'faculty_reviewer' (with user.role === 'faculty'). Students and owners cannot access.
 projectRouter.get(
   '/:projectId/faculty-workspace',
   requireAuth,
-  requireProjectMember(['faculty_reviewer', 'owner']),
+  requireProjectMember(['faculty_reviewer']),
   getFacultyWorkspace
 );

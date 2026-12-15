@@ -183,7 +183,7 @@ export async function reviewEvidence(req, res) {
     // The member-command guard serializes this check and the status change.
     if (workspaceUpdatedAt !== undefined) {
       const role = req.projectMembership.role;
-      if (role !== 'owner' && !(role === 'faculty_reviewer' && req.user.role === 'faculty')) {
+      if (role !== 'faculty_reviewer' || req.user.role !== 'faculty') {
         return res.status(403).json({ error: 'Project review access denied' });
       }
       if (evidence.updatedAt?.toISOString() !== workspaceUpdatedAt) {

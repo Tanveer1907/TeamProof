@@ -41,6 +41,7 @@ const ProjectSchema = new Schema(
       defaultBranch: { type: String },
       connectedBy: { type: Schema.Types.ObjectId, ref: 'User' },
       connectedAt: { type: Date },
+      lastSyncedAt: { type: Date },
     },
     githubContributorMappings: { select: false, type: [
       {

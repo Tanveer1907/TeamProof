@@ -77,13 +77,15 @@ describe('Factual faculty workspace', () => {
   it('returns explicit zeroes and only the active team when a project has no submissions', async () => {
     const f = await workspace();
     await Membership.create({ project: f.project, user: outsider.id, status: 'left' });
-    const empty = await checked(get(owner, f.url));
+    await checked(get(owner, f.url), 403);
+    await checked(get(student, f.url), 403);
+    await checked(get(outsider, f.url), 403);
+    const empty = await checked(get(faculty, f.url));
     expectSummary(empty, {}, 0, 0, 0);
     expect(empty.teamName).toBe('Evidence review');
     expect(empty.project).toMatchObject({ _id: f.project, title: empty.teamName, owner: { _id: owner.id } });
     expect(empty.students.map(user => user._id).sort()).toEqual([owner.id, student.id].sort());
     expect(empty.tasks).toEqual([]);
-    expect(await checked(get(faculty, f.url))).toEqual(empty);
   });
 
   it('counts actual statuses by category and scopes source rows and nested references to the selected project', async () => {
@@ -139,14 +141,22 @@ describe('Factual faculty workspace', () => {
     await f.change(faculty, { role: 'member' });
     await checked(post(faculty, url + '/reviews', payload), 403);
     await f.change(faculty, { role: 'faculty_reviewer' });
-    const attempts = await Promise.all([faculty, owner].map(actor => post(actor, url + '/reviews', payload)));
-    expect(attempts.map(r => r.status).sort()).toEqual([201, 409]);
-    const latest = await checked(get(student, url));
+    // Student owner and student member are blocked from faculty-workspace reviews
+    await checked(post(owner, url + '/reviews', payload), 403);
+    await checked(post(student, url + '/reviews', payload), 403);
+    // Faculty user without faculty_reviewer membership is denied
+    await checked(post(outsider, url + '/reviews', payload), 403);
+    await checked(get(outsider, f.url), 403);
+    // Genuine faculty reviewer succeeds and review history is preserved
+    await checked(post(faculty, url + '/reviews', payload), 201);
+    const latest = await checked(get(faculty, url));
     expect(latest.reviews).toHaveLength(1);
-    const sameVerdict = { ...payload, workspaceUpdatedAt: latest.evidence.updatedAt };
-    await checked(post(owner, url + '/reviews', sameVerdict), 201);
-    await checked(post(faculty, url + '/reviews', sameVerdict), 409);
-    expect((await checked(get(student, url))).reviews).toHaveLength(2);
+    expect(latest.reviews[0].reviewer.role).toBe('faculty');
+    const staleVerdict = { ...payload, workspaceUpdatedAt: evidence.updatedAt };
+    await checked(post(faculty, url + '/reviews', staleVerdict), 409);
+    const nextVerdict = { decision: 'Verified', comment: 'Follow-up verified.', workspaceUpdatedAt: latest.evidence.updatedAt };
+    await checked(post(faculty, url + '/reviews', nextVerdict), 201);
+    expect((await checked(get(faculty, url))).reviews).toHaveLength(2);
   });
 
   it('reflects real review comments and task transitions without counting repeat decisions as submissions', async () => {
@@ -166,7 +176,8 @@ describe('Factual faculty workspace', () => {
     expectSummary(changes, counts, 0, 0, 1);
     expect(changes.tasks[0].status).toBe('In Progress');
     await review(faculty, 'Verified', 'Keyboard notes reviewed');
-    const final = await checked(get(owner, f.url));
+    await checked(get(owner, f.url), 403);
+    const final = await checked(get(faculty, f.url));
     expectSummary(final, counts, 1, 0, 0);
     expect(final.evidence[0]).toMatchObject({
       _id: evidence._id, status: 'Verified', contributor: { _id: student.id },
@@ -200,8 +211,6 @@ describe('Factual faculty workspace', () => {
     await checked(post(owner, leadership, { action: 'offer', recipientId: student.id, expectedRevision: 0 }), 201);
     await checked(post(student, leadership, { action: 'accept', expectedRevision: 1 }), 201);
     await checked(get(owner, f.url), 403);
-    await checked(get(student, f.url));
-    await f.change(student, { status: 'left' });
     await checked(get(student, f.url), 403);
   });
 

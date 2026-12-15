@@ -4,7 +4,7 @@ import { assistantRouter } from './routes/assistantRoutes.js';
 import { reportRouter } from './routes/reportRoutes.js';
 import cors from 'cors';
 import cookieParser from 'cookie-parser';
-import { port, origin, testing, uploadPath } from './config/local.js';
+import { port, origin, testing, uploadPath, githubLive } from './config/local.js';
 import { Evidence } from './models/Evidence.js';
 import { sessionIsCurrent } from './models/Session.js';
 import { projectAccess } from './services/authority.js';
@@ -108,15 +108,17 @@ app.get('/uploads/:filename', requireAuth, async (req, res, next) => {
   }
 });
 
-// Signed webhook fixtures run only in Vitest. No installation or sync.
-app.use(['/api/v1/github', '/api/v1/projects/:projectId/github'], (req, res, next) => {
-  const action = req.path.toLowerCase().split('/').filter(Boolean).at(-1);
-  if (['callback', 'sync', 'repositories'].includes(action)
-    || (!testing && !['status', 'activity', 'app-info'].includes(action))) {
-    return res.status(503).json({ error: 'GitHub is in local fixture mode.' });
-  }
-  next();
-});
+// Signed webhook fixtures run only in Vitest or when live GitHub mode is off.
+if (!githubLive) {
+  app.use(['/api/v1/github', '/api/v1/projects/:projectId/github'], (req, res, next) => {
+    const action = req.path.toLowerCase().split('/').filter(Boolean).at(-1);
+    if (['callback', 'sync', 'repositories'].includes(action)
+      || (!testing && !['status', 'activity', 'app-info'].includes(action))) {
+      return res.status(503).json({ error: 'GitHub is in local fixture mode.' });
+    }
+    next();
+  });
+}
 
 // Health check
 app.get('/api/health', (req, res) => {

@@ -64,7 +64,7 @@ jobs:
             exit 1
           fi
 
-          node scripts/check.mjs
+          NODE_ENV=test VITEST=true node scripts/check.mjs
 
       - name: Build shared, API, and web packages
         run: npm run build
