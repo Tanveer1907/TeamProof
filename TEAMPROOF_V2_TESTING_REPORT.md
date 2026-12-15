@@ -1,8 +1,8 @@
 # TeamProof 2.0 — End-to-End Testing & QA Report
 
-> **Test Date:** December 13, 2026  
-> **Repository:** `TeamProof` (`main` @ `8d97844727552c3f12be668426928a3766d5d871`, PR #3 merged)  
-> **Environment:** Isolated Local V2 (`teamproof_v2_dev` / `teamproof_v2_test`)
+> **Latest Verification Date:** December 15, 2026  
+> **Repository:** `TeamProof` (`migration/v1-to-v2-assessment` @ `221613a` + 8 uncommitted GitHub integration files, PR #5 open)  
+> **Environment:** Isolated Local V2 (`teamproof_v2_dev` / `teamproof_v2_test`) + Live GitHub App (`5904331`)
 
 ---
 
@@ -14,19 +14,20 @@
 | **API URL** | `http://127.0.0.1:5092` (proxied at `/api` and `/uploads` via Vite) |
 | **Database Name & Port** | `teamproof_v2_dev` (runtime) / `teamproof_v2_test` (tests) on `127.0.0.1:27292` |
 | **Environment Verification** | `node scripts/check.mjs` → **Passed** (`V2 standalone, storage and development database verified.`) |
-| **Atlas & V1 Safety** | `.env` and `apps/api/.env` untouched; zero connections to MongoDB Atlas; TeamProof 1.0 data untouched. |
+| **Atlas & V1 Safety** | `.env` and `apps/api/.env` untouched; zero test connections to MongoDB Atlas; TeamProof 1.0 data untouched. |
 
 ---
 
-## B. Automated Test Results
+## B. Automated & Live Verification Results
 
 | Check | Result | Details |
 | :--- | :--- | :--- |
-| **`node scripts/check.mjs`** | **Passed** | Standalone storage and `teamproof_v2_dev` connection verified. |
-| **`npm run build`** | **Passed** | `packages/shared`, `apps/api` (80 modules), and `apps/web` (`vite build`, 1750 modules in `1.54s`). |
-| **`npm test` (`vitest run`)** | **Passed** | **36 / 36** test files passed, **270 / 270** tests passed (`32.81s`). |
-| **`node scripts/smoke.mjs`** | **Passed** | Verified `/login` (`200`), `/api/health`, `/api/ready`, origin/CSRF guards, fixture login/logout cookies, protected routes, and authenticated PDF downloads. |
-| **Live E2E API & IDOR QA Script** | **Passed** | **13 / 13** live HTTP integration checks passed against `http://127.0.0.1:5192` using fresh synthetic Owner, Member, and Outsider accounts. |
+| **`node scripts/check.mjs`** | **Fail-closed / Passed (Test)** | Runtime `check.mjs` failed closed against Atlas (`Server selection timed out after 10000 ms`, confirming zero local fallback); `NODE_ENV=test VITEST=true node scripts/check.mjs` passed (exit `0`). |
+| **`npm run build`** | **Passed** | `packages/shared`, `apps/api` (80 modules), and `apps/web` (`vite build`, 1,750 modules in `1.60s`, exit `0`). |
+| **`npm test` (`vitest run`)** | **Passed** | **37 / 37** test files passed, **276 / 276** tests passed (`32.50s`, isolated fixture mode, exit `0`), including strict faculty-only authorization regression tests (`facultySummary.test.js`). |
+| **Live GitHub App API (`Tanveer1907/TeamProof`)** | **Passed** | Real GitHub App JWT (`5904331`), Installation `185391120`, 20 accessible repos, paginated sync (`29` commits: `26` `Tanveer1907`, `3` `KartikyaSokhal`; `5` PRs: `4` `Tanveer1907`, `1` `KartikyaSokhal`; `0` for `kashish012-c` & `jashandevgan08`). |
+| **Simulated 4-Account API Check** | **Passed (Simulated)** | 4 synthetic accounts in `teamproof_v2_dev`: `GET /members` returned `4/4` for all 4; `map-contributor` returned `403` for member and `200` for owner without duplicates. Real migrated accounts in Atlas `teamproof_v2` were not tested directly. |
+| **Headless Chrome CDP Browser QA** | **Passed** | Verified `/`, `/login`, `/dashboard`, `/tasks`, `/evidence`, `/github`, `/passport`, `/dna`, `/contributions`, `/leadership`, `/assistant`, `/profile` at `1440×900`, `768×1024`, and `390×844` with `0` console errors and `0` horizontal overflow. |
 
 ---
 

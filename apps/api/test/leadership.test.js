@@ -80,9 +80,11 @@ describe('Explicit leadership succession', () => {
     // Inspect generic project views while the confidential offer is live.
     const list = await get(peer, api + '/projects').expect(200);
     const publicViews = [list.body.projects.find(p => p._id === id)];
-    for (const path of [base, dashboard, base + '/faculty-workspace']) {
+    for (const path of [base, dashboard]) {
       publicViews.push((await get(owner, path).expect(200)).body.project);
     }
+    await get(owner, base + '/faculty-workspace').expect(403);
+    publicViews.push((await get(faculty, base + '/faculty-workspace').expect(200)).body.project);
     for (const project of publicViews) {
       expect(project._id).toBe(id);
       expect(Object.keys(project).join(' ')).not.toMatch(/leadership|transfer|leaderMembership|pending|history/i);
@@ -149,7 +151,8 @@ describe('Explicit leadership succession', () => {
     await patch(owner, base).expect(403);
     await patch(recipient, base).expect(200);
     await get(owner, base + '/faculty-workspace').expect(403);
-    await get(recipient, base + '/faculty-workspace').expect(200);
+    await get(recipient, base + '/faculty-workspace').expect(403);
+    await get(faculty, base + '/faculty-workspace').expect(200);
     const { members } = (await get(peer, base + '/members').expect(200)).body;
     for (const [user, role] of [[owner, 'member'], [recipient, 'owner'], [faculty, 'faculty_reviewer']]) {
       expect(members.find(m => m.user._id === user.id).role).toBe(role);

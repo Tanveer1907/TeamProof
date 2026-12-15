@@ -127,7 +127,7 @@ describe('Private human evaluation revisions', () => {
     const b = await workspace();
     const snapshot = async () => Promise.all([
       checked(get(student, api + '/passport/me')), checked(get(student, api + '/passport/me/retained')),
-      checked(get(evaluator, api + '/passport/me')), checked(get(owner, a.base + '/faculty-workspace')),
+      checked(get(evaluator, api + '/passport/me')), checked(get(evaluator, a.base + '/faculty-workspace')),
       checked(get(student, a.base + '/evidence/' + a.own)),
     ]);
     const before = await snapshot();

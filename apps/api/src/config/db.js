@@ -1,7 +1,7 @@
 import { realpathSync } from 'node:fs';
 import { resolve } from 'node:path';
 import mongoose from 'mongoose';
-import { approvedUri, dataPath } from './local.js';
+import { approvedUri, dataPath, resolveAtlasV2Uri, testing } from './local.js';
 
 let pending;
 let verifiedClient;
@@ -31,15 +31,33 @@ async function open(uri) {
   }
 }
 
+async function openAtlas(uri) {
+  const client = new mongoose.mongo.MongoClient(uri, {
+    serverSelectionTimeoutMS: 10000,
+    socketTimeoutMS: 45000,
+  });
+  try {
+    await client.connect();
+    await client.db('teamproof_v2').command({ ping: 1 });
+    mongoose.connection.setClient(client);
+    verifiedClient = client;
+    return mongoose;
+  } catch (err) {
+    await client.close();
+    throw new Error(`V2 Atlas unavailable (${err?.message || 'connection failed'}).`);
+  }
+}
+
 export async function connectDB(uri) {
-  const target = approvedUri(uri);
+  const target = testing ? approvedUri(uri) : resolveAtlasV2Uri();
+  const expectedDb = testing ? target.split('/').at(-1) : 'teamproof_v2';
   if (pending) return pending;
   if (mongoose.connection.readyState !== 0) {
     if (mongoose.connection.readyState !== 1 || mongoose.connection.getClient() !== verifiedClient
-      || mongoose.connection.name !== target.split('/').at(-1)) throw new Error('Unexpected database connection');
+      || mongoose.connection.name !== expectedDb) throw new Error('Unexpected database connection');
     return mongoose;
   }
-  pending = open(target).finally(() => { pending = undefined; });
+  pending = (testing ? open(target) : openAtlas(target)).finally(() => { pending = undefined; });
   return pending;
 }
 

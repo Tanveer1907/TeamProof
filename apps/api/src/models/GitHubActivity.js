@@ -7,6 +7,7 @@ const GitHubActivitySchema = new Schema(
     categories: { type: [String], enum: ['source', 'tests', 'documentation', 'generated', 'other'], default: undefined },
     candidate: { type: Schema.Types.ObjectId, ref: 'User' },
     installationId: Number, repositoryId: Number, revisionDigest: String, headSha: String,
+    githubUserId: Number,
     githubUsername: { type: String, lowercase: true, trim: true },
     githubAuthorName: { type: String },
     githubAuthorEmail: { type: String },

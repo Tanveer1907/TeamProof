@@ -53,13 +53,22 @@ function Summary({ summary, participants }) {
   );
 }
 
-function ReviewDialog({ item, projectId, userId, checking, close, finish }) {
+function ReviewDialog({ item, projectId, userId, isFaculty, checking, close, finish }) {
   const dialog = useRef(null);
   const request = useRef(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
-  const canReview = item.contributor?._id && item.contributor._id !== userId &&
+  const canReview = isFaculty && item.contributor?._id && item.contributor._id !== userId &&
     typeof item.updatedAt === 'string' && Number.isFinite(Date.parse(item.updatedAt));
+  const historyQuery = useQuery({
+    ...readOptions,
+    queryKey: ['faculty-evidence-history', projectId, item._id],
+    enabled: !checking && Boolean(item._id),
+    queryFn: async ({ signal }) => {
+      const { data } = await api.get('/projects/' + projectId + '/evidence/' + item._id, { signal, timeout: 10000 });
+      return data.reviews || [];
+    },
+  });
   useLayoutEffect(() => {
     const node = dialog.current;
     if (checking) return;
@@ -115,8 +124,27 @@ function ReviewDialog({ item, projectId, userId, checking, close, finish }) {
       <h3>{item.title}</h3>
       <p>Submitted by <bdi>{item.contributor?.name || 'Contributor unavailable'}</bdi></p>
       <p className="fw-description"><bdi>{item.description}</bdi></p>
+      {historyQuery.data && historyQuery.data.length > 0 && (
+        <section aria-label="Existing review history" className="fw-history">
+          <h4>Review history ({historyQuery.data.length})</h4>
+          <ul>
+            {historyQuery.data.map(rev => (
+              <li key={rev._id}>
+                <strong>{rev.decision}</strong> · {rev.reviewer?.name || 'Reviewer'} ({rev.reviewer?.role === 'faculty' ? 'Faculty' : 'Student'})
+                {rev.comment && <p><bdi>{rev.comment}</bdi></p>}
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
       {!canReview ? (
-        <p>{item.contributor?._id === userId ? 'You cannot review your own evidence.' : 'This submission cannot be reviewed.'}</p>
+        <p>
+          {!isFaculty
+            ? 'Only an assigned faculty reviewer can submit faculty reviews from this workspace.'
+            : item.contributor?._id === userId
+              ? 'You cannot review your own evidence.'
+              : 'This submission cannot be reviewed.'}
+        </p>
       ) : (
         <form autoComplete="off" onSubmit={submit}>
           <fieldset disabled={saving}>
@@ -190,7 +218,7 @@ function FacultyReview({ data, projectId, userId, checking, refresh }) {
       </section>
       {evaluator && <EvaluationPanel key={data.ownerId} projectId={projectId} subjects={data.subjects}
         evidence={data.evidence} refresh={refresh} />}
-      {row && <ReviewDialog item={row} projectId={projectId} userId={userId}
+      {row && <ReviewDialog item={row} projectId={projectId} userId={userId} isFaculty={evaluator}
         checking={checking} close={() => setSelection(null)} finish={finish} />}
     </div>
   );

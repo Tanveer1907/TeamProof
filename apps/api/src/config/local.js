@@ -11,37 +11,68 @@ const fixed = {
   MONGODB_TEST_URI: 'mongodb://127.0.0.1:27292/teamproof_v2_test',
   PORT: '5092',
   CLIENT_URL: 'http://127.0.0.1:5192',
-  GITHUB_MODE: 'fixture',
 };
 const privateKeys = ['GITHUB_WEBHOOK_SECRET', 'FIXTURE_PASSWORD'];
+const liveGitHubKeys = ['GITHUB_APP_ID', 'GITHUB_APP_SLUG', 'GITHUB_PRIVATE_KEY', 'GITHUB_CLIENT_ID', 'GITHUB_CALLBACK_URL'];
 const stop = () => { throw new Error('Unsafe V2 environment. Check local isolation settings.'); };
 
 export function validateEnvironment(config, ambient) {
   for (const [key, value] of Object.entries(fixed)) {
+    if (key === 'MONGODB_URI' && config.MONGODB_URI === undefined) continue;
     if (config[key] !== value) stop();
   }
-  for (const key of privateKeys) {
-    if (!/^[a-f0-9]{64}$/.test(config[key] ?? '')) stop();
+  const mode = config.GITHUB_MODE;
+  if (mode !== 'fixture' && mode !== 'live') stop();
+  if (!/^[a-f0-9]{64}$/.test(config.FIXTURE_PASSWORD ?? '')) stop();
+  if (mode === 'fixture') {
+    if (!/^[a-f0-9]{64}$/.test(config.GITHUB_WEBHOOK_SECRET ?? '')) stop();
+    if (liveGitHubKeys.some(key => Object.hasOwn(config, key))) stop();
+  } else {
+    if (!/^\d{1,20}$/.test(config.GITHUB_APP_ID ?? '')) stop();
+    if (!/^[a-z0-9-]+$/i.test(config.GITHUB_APP_SLUG ?? '')) stop();
+    if (typeof config.GITHUB_PRIVATE_KEY !== 'string' || !config.GITHUB_PRIVATE_KEY.trim()) stop();
+    if (typeof config.GITHUB_WEBHOOK_SECRET !== 'string' || config.GITHUB_WEBHOOK_SECRET.trim().length < 16) stop();
+    if (config.GITHUB_CALLBACK_URL) {
+      try { new URL(config.GITHUB_CALLBACK_URL); } catch { stop(); }
+    }
   }
   if (config.FIXTURE_PASSWORD === config.GITHUB_WEBHOOK_SECRET) stop();
   for (const key of Object.keys(config)) {
-    if (!Object.hasOwn(fixed, key) && !privateKeys.includes(key)) stop();
+    if (!Object.hasOwn(fixed, key) && key !== 'GITHUB_MODE' && !privateKeys.includes(key) && !liveGitHubKeys.includes(key)) stop();
   }
   for (const key of Object.keys(ambient)) {
     if (/^(MONGODB_|GITHUB_APP_|GITHUB_PRIVATE_KEY|GITHUB_WEBHOOK_|SESSION_SECRET)/.test(key)
-      || Object.hasOwn(fixed, key) || privateKeys.includes(key)) {
+      || Object.hasOwn(fixed, key) || key === 'GITHUB_MODE' || privateKeys.includes(key)) {
       if (!Object.hasOwn(config, key) || ambient[key] !== config[key]) stop();
     }
   }
-  if (!['development', 'test', undefined].includes(ambient.NODE_ENV)) stop();
+  if (!['development', 'production', 'test', undefined].includes(ambient.NODE_ENV)) stop();
   if ((ambient.NODE_ENV === 'test') !== (ambient.VITEST === 'true')) stop();
 }
 
 const validRoot = root.endsWith('/TeamProof-2.0') || root.endsWith('/TeamProof');
-if (!validRoot || !lstatSync(envFile).isFile()
-  || (lstatSync(envFile).mode & 0o077)) stop();
-const config = dotenv.parse(readFileSync(envFile));
-validateEnvironment(config, process.env);
+const productionEnv = process.env.NODE_ENV === 'production' && !existsSync(envFile);
+let config;
+if (productionEnv) {
+  config = {
+    PORT: process.env.PORT || '5092',
+    CLIENT_URL: process.env.CLIENT_URL || '',
+    GITHUB_MODE: process.env.GITHUB_MODE || 'fixture',
+    GITHUB_APP_ID: process.env.GITHUB_APP_ID || '',
+    GITHUB_APP_SLUG: process.env.GITHUB_APP_SLUG || '',
+    GITHUB_PRIVATE_KEY: process.env.GITHUB_PRIVATE_KEY || '',
+    GITHUB_WEBHOOK_SECRET: process.env.GITHUB_WEBHOOK_SECRET || '',
+    GITHUB_CLIENT_ID: process.env.GITHUB_CLIENT_ID || '',
+    GITHUB_CALLBACK_URL: process.env.GITHUB_CALLBACK_URL || '',
+  };
+  if (!config.CLIENT_URL) stop();
+  try { new URL(config.CLIENT_URL); } catch { stop(); }
+} else {
+  if (!validRoot || !lstatSync(envFile).isFile()
+    || (lstatSync(envFile).mode & 0o077)) stop();
+  config = dotenv.parse(readFileSync(envFile));
+  validateEnvironment(config, process.env);
+}
 export const testing = process.env.NODE_ENV === 'test';
 export const dataPath = runtime + '/data';
 export const uploadPath = runtime + (testing ? '/test-uploads' : '/uploads');
@@ -52,17 +83,59 @@ for (const path of [dataPath, uploadPath]) {
 // The compiled browser harness has a separate fixed loopback origin and its
 // own cookie. The dev server and ordinary API tests keep the original URL.
 export const origin = testing && process.env.TEAMPROOF_BROWSER_TEST === '1'
-  ? 'http://127.0.0.1:5193' : fixed.CLIENT_URL;
-export const port = Number(fixed.PORT);
+  ? 'http://127.0.0.1:5193' : (config.CLIENT_URL || fixed.CLIENT_URL);
+export const port = Number(config.PORT || fixed.PORT);
 export const cookieName = testing ? 'teamproof_v2_test_session' : 'teamproof_v2_session';
 export const fixturePassword = config.FIXTURE_PASSWORD;
 export const webhookSecret = config.GITHUB_WEBHOOK_SECRET;
 export const testUri = fixed.MONGODB_TEST_URI;
+export const githubMode = testing ? 'fixture' : config.GITHUB_MODE;
+export const githubLive = !testing && config.GITHUB_MODE === 'live';
+export const githubConfig = githubLive
+  ? Object.freeze({
+      appId: config.GITHUB_APP_ID,
+      appSlug: config.GITHUB_APP_SLUG,
+      privateKey: config.GITHUB_PRIVATE_KEY,
+      clientId: config.GITHUB_CLIENT_ID || '',
+      callbackUrl: config.GITHUB_CALLBACK_URL || '',
+    })
+  : Object.freeze({});
 
 export function approvedUri(uri) {
   validateEnvironment(config, process.env);
-  if (testing !== (process.env.NODE_ENV === 'test')) stop();
-  const expected = testing ? testUri : fixed.MONGODB_URI;
-  if (uri !== undefined && uri !== expected) stop();
-  return expected;
+  if (!testing || testing !== (process.env.NODE_ENV === 'test')) stop();
+  if (uri !== undefined && uri !== testUri) stop();
+  return testUri;
+}
+
+const atlasStop = (reason) => { throw new Error(`Unsafe V2 Atlas target: ${reason}`); };
+
+export function validateAtlasV2Uri(uri) {
+  if (process.env.NODE_ENV === 'test' || process.env.VITEST === 'true') {
+    atlasStop('Atlas connections are disabled during tests.');
+  }
+  if (typeof uri !== 'string' || !uri.trim()) atlasStop('MONGODB_URI missing.');
+  const trimmed = uri.trim();
+  const hasTls = trimmed.startsWith('mongodb+srv://') || /[?&](tls|ssl)=true(?:&|$)/i.test(trimmed);
+  if (!hasTls) atlasStop('TLS is required for Atlas V2.');
+  const dbName = trimmed.split('?')[0].replace(/\/+$/, '').split('/').at(-1);
+  if (dbName !== 'teamproof_v2') {
+    atlasStop(`Database must strictly be "teamproof_v2", got "${dbName || '(none)'}".`);
+  }
+  return trimmed;
+}
+
+export function resolveAtlasV2Uri() {
+  const atlasFile = root + '/.env.v2.atlas';
+  if (existsSync(atlasFile)) {
+    if (!lstatSync(atlasFile).isFile() || (lstatSync(atlasFile).mode & 0o077)) {
+      atlasStop('Insecure .env.v2.atlas (must be mode 0600).');
+    }
+    const atlasConfig = dotenv.parse(readFileSync(atlasFile));
+    return validateAtlasV2Uri(atlasConfig.MONGODB_URI);
+  }
+  if (process.env.MONGODB_URI) {
+    return validateAtlasV2Uri(process.env.MONGODB_URI);
+  }
+  atlasStop('Missing .env.v2.atlas or MONGODB_URI for Atlas teamproof_v2.');
 }

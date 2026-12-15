@@ -123,7 +123,7 @@ export const DashboardLayout = () => {
     { name: 'Contributions', to: '/contributions', icon: Handshake },
     { name: 'Leadership', to: '/leadership', icon: Users },
     { name: 'GitHub', to: '/github', icon: GitBranch },
-    { name: 'Faculty review', to: '/faculty', icon: GraduationCap },
+    ...(user?.role === 'faculty' ? [{ name: 'Faculty review', to: '/faculty', icon: GraduationCap }] : []),
   ];
 
   // Helper for Breadcrumb title
