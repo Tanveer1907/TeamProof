@@ -1,3 +1,4 @@
+import { academic } from '../profile.js';
 import React, { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { ProjectScope, workspaceQuery } from './ProjectScope.jsx';
@@ -204,7 +205,7 @@ function SelectedProject({ project }) {
               </div>
             </div>
 
-            {/* File Upload Zone */}
+            {academic ? <p role="status">File uploads are temporarily unavailable. You can still submit written evidence and external links.</p> :
             <div>
               <label htmlFor="evidence-file" className="block text-xs font-semibold text-[#172B21] dark:text-[#F1F5F3] mb-1">
                 Attach Supporting Evidence File (Optional)
@@ -221,7 +222,7 @@ function SelectedProject({ project }) {
                   className="sr-only"
                 />
               </label>
-            </div>
+            </div>}
 
             <div className="pt-4 flex items-center justify-end gap-3 border-t border-[#DFE9E1] dark:border-[#30383A]">
               <button

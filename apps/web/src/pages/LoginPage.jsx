@@ -1,3 +1,4 @@
+import { academic } from '../profile.js';
 import React, { useState } from 'react';
 import { NavLink, useNavigate, Link } from 'react-router-dom';
 import { ShieldCheck, AlertCircle, ArrowRight, Eye, EyeOff } from 'lucide-react';
@@ -78,9 +79,9 @@ export const LoginPage = () => {
                 <label htmlFor="account-password" className="block text-xs font-bold text-[#172B21] dark:text-[#F1F5F3] uppercase tracking-wider">
                   Password
                 </label>
-                <NavLink to="/forgot-password" className="text-xs font-semibold text-[#15966A] dark:text-[#35B982] hover:underline">
+                 {academic ? <span className="text-xs">Email recovery temporarily unavailable</span> : <NavLink to="/forgot-password" className="text-xs font-semibold text-[#15966A] dark:text-[#35B982] hover:underline">
                   Forgot password?
-                </NavLink>
+                </NavLink>}
               </div>
               <div className="relative">
                 <input

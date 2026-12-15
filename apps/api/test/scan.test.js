@@ -7,7 +7,7 @@ import { persistAttachment, receiveFile } from '../src/services/attachment.js';
 // No real socket, storage, database or credentials in this suite.
 const mock = vi.hoisted(() => ({ scan: vi.fn(), save: vi.fn() }));
 vi.mock('../src/config/local.js', () => ({
-  origin: 'http://127.0.0.1:5192', testing: true, uploadPath: '/fake/TeamProof-2.0-Local/test-uploads',
+  productionEnv: false, academic: false, origin: 'http://127.0.0.1:5192', testing: true, uploadPath: '/fake/TeamProof-2.0-Local/test-uploads',
 }));
 vi.mock('../src/services/malwareScanner.js', async original => ({
   ...await original(), scanAttachment: mock.scan,

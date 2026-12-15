@@ -53,4 +53,5 @@ export function createStore(env, transport = fetch) {
   };
 }
 
-export const storage = process.env.NODE_ENV === 'production' ? createStore(process.env) : null;
+import { academic, productionEnv } from '../config/local.js';
+export const storage = productionEnv && !academic ? createStore(process.env) : null;

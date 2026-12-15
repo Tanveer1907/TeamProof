@@ -1,4 +1,4 @@
-import { productionEnv } from './config/local.js';
+import { academic, productionEnv } from './config/local.js';
 import { storage } from './services/objectStore.js';
 import { scanAttachment } from './services/malwareScanner.js';
 import { closeDB } from './config/db.js';
@@ -86,6 +86,10 @@ app.use(
 );
 app.use(cookieParser());
 
+if (academic && process.env.V2_RECOVERY_VERIFIED !== 'true') {
+  app.use('/uploads', (_req, res) => res.sendStatus(503));
+}
+
 // Authorize the evidence before sending bytes.
 app.get('/uploads/:filename', requireAuth, async (req, res, next) => {
   try {
@@ -94,6 +98,7 @@ app.get('/uploads/:filename', requireAuth, async (req, res, next) => {
     const evidence = await Evidence.findOne({ fileUrl: '/uploads/' + filename }).select('+fileSha256');
     if (!evidence || !await projectAccess(evidence.project, req.user._id)) return res.sendStatus(404);
     res.set({ 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff' });
+    if (academic) return res.status(503).json({ error: 'Attachment temporarily unavailable.' });
     if (storage) {
       if (!evidence.fileSha256) return res.sendStatus(503);
       const bytes = await storage.get(filename, evidence.fileSha256);
@@ -131,6 +136,9 @@ app.get('/uploads/:filename', requireAuth, async (req, res, next) => {
 // Signed webhook fixtures run only in Vitest or when live GitHub mode is off.
 if (!githubLive) {
   app.use(['/api/v1/github', '/api/v1/projects/:projectId/github'], (req, res, next) => {
+    if (academic && !(req.method === 'GET' && /^\/(status|activity)\/?$/i.test(req.path))) {
+      return res.status(503).json({ error: 'Live GitHub synchronization is unavailable.' });
+    }
     const action = req.path.toLowerCase().split('/').filter(Boolean).at(-1);
     if (['callback', 'sync', 'repositories'].includes(action)
       || (!testing && !['status', 'activity', 'app-info'].includes(action))) {
@@ -140,7 +148,7 @@ if (!githubLive) {
   });
 }
 
-if (productionEnv) {
+if (productionEnv && githubLive) {
   app.use('/api/v1/projects/:projectId/github', (req, res, next) => {
     if (req.params.projectId !== process.env.GITHUB_PROJECT_ID &&
         !['/status', '/activity'].includes(req.path)) return res.sendStatus(403);
@@ -161,11 +169,20 @@ app.get('/api/ready', async (_req, res) => {
       await Promise.all([storage.ready(), scanAttachment(Buffer.from('readiness'), uploadPath)]);
       return res.json({ ready: true });
     }
+    if (academic) return res.json({ ready: true });
     const { access } = await import('node:fs/promises');
     await access(uploadPath, constants.R_OK | constants.W_OK);
     return res.json({ ready: true });
   } catch { return res.status(503).json({ ready: false }); }
 });
+
+if (academic) {
+  app.post(['/api/v1/auth/forgot-password', '/api/v1/auth/reset-password'], (_req, res) =>
+    res.status(503).json({ error: 'Email recovery is temporarily unavailable.' }));
+  if (process.env.V2_RECOVERY_VERIFIED !== 'true') {
+    app.use((_req, res) => res.status(503).json({ error: 'TeamProof is awaiting database verification.' }));
+  }
+}
 
 // API Routes
 app.use('/api/v1/auth', authRouter);
@@ -191,7 +208,9 @@ app.use((err, req, res, next) => {
 export { app };
 
 if (!testing) {
-  connectDB().then(() => {
+  const locked = academic && process.env.V2_RECOVERY_VERIFIED !== 'true';
+  if (locked) console.info('Database verification pending. Application routes locked.');
+  (locked ? Promise.resolve() : connectDB()).then(() => {
     const server = app.listen(port, productionEnv ? '0.0.0.0' : '127.0.0.1');
     if (productionEnv) {
       let draining = false;

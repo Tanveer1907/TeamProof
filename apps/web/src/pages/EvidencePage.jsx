@@ -1,3 +1,4 @@
+import { academic } from '../profile.js';
 import React, { useState, useEffect } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { ProjectScope, workspaceQuery } from './ProjectScope.jsx';
@@ -324,7 +325,7 @@ function SelectedProject({ project }) {
               )}
 
               {/^\/uploads\/[a-zA-Z0-9_-]+\.(png|jpe?g|pdf)$/i.test(selectedEvidence.fileUrl) && (
-                <a className="font-semibold underline text-sm" href={selectedEvidence.fileUrl} download>Download attachment</a>
+                academic ? <span>Attachment temporarily unavailable</span> : <a className="font-semibold underline text-sm" href={selectedEvidence.fileUrl} download>Download attachment</a>
               )}
               {/* Review History */}
               {reviews.length > 0 && (

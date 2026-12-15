@@ -105,7 +105,7 @@ export async function getGitHubStatus(req, res) {
       const conn = project.githubConnection;
       const connected = binding.safeParse(conn).success;
       return res.json({
-        connected, fixture: true, verified: false,
+        connected: !productionEnv && connected, fixture: !productionEnv, historical: productionEnv, verified: false,
         repository: connected ? conn.fullName : null,
         branch: connected ? conn.defaultBranch ?? null : null,
         isConfigured: false, installUrl: null,
@@ -323,7 +323,7 @@ export async function disconnectRepository(req, res) {
 
 export async function listGitHubActivity(req, res) {
   const { type = 'all', limit = '50' } = req.query;
-  const limitOk = typeof limit === 'string' && (githubLive
+  const limitOk = typeof limit === 'string' && (githubLive || productionEnv
     ? /^(?:[1-9]|[1-9][0-9]|100)$/.test(limit)
     : /^(?:[1-9]|[1-4][0-9]|50)$/.test(limit));
   if (!['all', 'commit', 'pull_request', 'issue'].includes(type) || !limitOk) {
@@ -334,7 +334,7 @@ export async function listGitHubActivity(req, res) {
     if (!project) return res.status(404).json({ error: 'Project unavailable' });
     const connection = project.githubConnection;
 
-    if (!githubLive) {
+    if (!githubLive && !productionEnv) {
       const filter = { project: project._id, isDemoData: true };
       if (connection?.installationId && connection?.repositoryId) {
         filter.installationId = connection.installationId;
@@ -372,7 +372,7 @@ export async function listGitHubActivity(req, res) {
         htmlUrl: connected ? connection.htmlUrl : null,
         installationId: connected ? connection.installationId : null,
         lastSyncedAt: connected ? connection.lastSyncedAt || null : null,
-        status: connected ? 'Connected' : 'Disconnected',
+        status: !githubLive ? 'Historical' : connected ? 'Connected' : 'Disconnected',
         notice: 'Commit counts alone do not measure contribution quality.',
       },
     });

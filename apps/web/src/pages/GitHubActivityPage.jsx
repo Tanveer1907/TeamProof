@@ -63,7 +63,7 @@ function ActivityRow({ item, isLive }) {
   );
 }
 
-function ActivityList({ query, type, author, isLive, connected }) {
+function ActivityList({ query, type, author, isLive, connected, historical }) {
   if (!query.data || query.isFetching || query.isError) return <ReadState query={query} label="activity" />;
   const items = author && author !== 'all'
     ? query.data.filter(item => (item.githubUsername || '').toLowerCase() === author.toLowerCase())
@@ -76,7 +76,7 @@ function ActivityList({ query, type, author, isLive, connected }) {
         {type !== 'all' || (author && author !== 'all')
           ? 'Try another filter or choose All activity.'
           : isLive
-            ? (connected ? 'No real GitHub activity synced yet. Click Sync now to fetch commits, PRs, and issues.' : 'Connect a GitHub repository above to sync real commits, PRs, and issues.')
+            ? historical ? "No saved GitHub activity for this project." : (connected ? 'No real GitHub activity synced yet. Click Sync now to fetch commits, PRs, and issues.' : 'Connect a GitHub repository above to sync real commits, PRs, and issues.')
             : 'This project has no local GitHub fixtures.'}
       </p>
     </div>
@@ -342,6 +342,7 @@ export function GitHubActivityPage() {
     },
   });
 
+  const historical = status.data?.historical;
   const isLive = status.data ? status.data.fixture === false : false;
   const connected = Boolean(status.data?.connected);
 
@@ -380,10 +381,10 @@ export function GitHubActivityPage() {
     <article className="gh-fixtures">
       <header>
         <h1><GitBranch size={25} aria-hidden="true" /> GitHub activity</h1>
-        <span>{isLive ? (connected ? 'Connected' : 'Live mode · Not connected') : 'Local fixtures'}</span>
+        <span>{!status.data ? 'Checking integration' : historical ? 'Historical activity · Sync unavailable' : isLive ? (connected ? 'Connected' : 'Live mode · Not connected') : 'Local fixtures'}</span>
       </header>
       <p>
-        {isLive
+        {!status.data ? 'Checking GitHub status.' : historical ? 'Showing previously saved GitHub events. Live synchronization is temporarily unavailable.' : isLive
           ? 'Real commits, pull requests, and issues synced from your connected GitHub repository. Commit counts alone do not establish contribution credit.'
           : 'Explore sample repository events. Live sync is off. These records don’t establish authorship or award contribution credit.'}
       </p>
@@ -419,7 +420,7 @@ export function GitHubActivityPage() {
                 <RefreshCw size={16} aria-hidden="true" /> Refresh
               </button>
             </div>
-            {available && isLive && !review && (
+            {available && isLive && !historical && !review && (
               <LiveConnectionPanel
                 projectId={id}
                 currentUserId={user._id}
@@ -463,7 +464,7 @@ export function GitHubActivityPage() {
               : review ? <GitHubReview key={id} projectId={id} /> : (
                 <section className="gh-results" aria-labelledby="gh-feed">
                   <div className="gh-heading"><h2 id="gh-feed">Recent events</h2><span>Up to {isLive ? 100 : 50} · Newest first</span></div>
-                  <ActivityList query={activity} type={type} author={author} isLive={isLive} connected={connected} />
+                  <ActivityList historical={historical} query={activity} type={type} author={author} isLive={isLive} connected={connected} />
                 </section>
               )}
           </>

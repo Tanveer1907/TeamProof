@@ -5,14 +5,14 @@ import { extname, join } from 'node:path';
 import { crc32 } from 'node:zlib';
 import multer from 'multer';
 import { rateLimit } from 'express-rate-limit';
-import { origin, testing, uploadPath } from '../config/local.js';
+import { academic, origin, testing, uploadPath } from '../config/local.js';
 import { maxAttachmentBytes, scanAttachment, scanRequired } from './malwareScanner.js';
 
 // Only one bounded file enters memory per request. The project command checks
 // session, membership and task links again before anything is persisted.
 const readFile = multer({
   storage: multer.memoryStorage(),
-  limits: { files: 1, fileSize: maxAttachmentBytes, fields: 12, parts: 14, fieldSize: 32768, fieldNameSize: 64 },
+  limits: { files: academic ? 0 : 1, fileSize: maxAttachmentBytes, fields: 12, parts: 14, fieldSize: 32768, fieldNameSize: 64 },
 }).single('file');
 export const uploadLimit = rateLimit({
   windowMs: 60000, limit: 20, keyGenerator: req => String(req.user._id),
@@ -86,6 +86,9 @@ export function receiveFile(req, res, next) {
   res.once('close', release);
   readFile(req, res, err => {
     if (released || req.aborted) return;
+    if (academic && err?.code === 'LIMIT_FILE_COUNT') {
+      return res.status(503).json({ error: 'File uploads are temporarily unavailable. Use text or a link.' });
+    }
     if (err || !req.file) return next(err);
     const file = req.file;
     const suffix = extname(file.originalname).toLowerCase();
@@ -118,6 +121,7 @@ export function receiveFile(req, res, next) {
 }
 
 export async function persistAttachment(file) {
+  if (academic) throw Object.assign(new Error('Uploads unavailable'), { status: 503 });
   const permit = allowed.get(file);
   allowed.delete(file);
   const bytes = permit && Buffer.from(file.buffer);

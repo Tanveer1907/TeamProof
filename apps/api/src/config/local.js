@@ -52,6 +52,8 @@ export function validateEnvironment(config, ambient) {
 
 const validRoot = root.endsWith('/TeamProof-2.0') || root.endsWith('/TeamProof');
 export const productionEnv = process.env.NODE_ENV === 'production';
+export const academic = productionEnv && process.env.DEPLOYMENT_PROFILE === 'academic';
+if (productionEnv && !['full', 'academic'].includes(process.env.DEPLOYMENT_PROFILE ?? 'full')) stop();
 let config;
 if (productionEnv) {
   config = {
@@ -67,13 +69,14 @@ if (productionEnv) {
   };
   if (process.env.VITEST || process.env.MONGODB_TEST_URI || process.env.FIXTURE_PASSWORD ||
       !/^\d{1,5}$/.test(process.env.PORT ?? '') || +config.PORT < 1 || +config.PORT > 65535 ||
-      !/^https:\/\//.test(config.CLIENT_URL) || config.GITHUB_MODE !== 'live' ||
+      !/^https:\/\//.test(config.CLIENT_URL) ||
+      (!(academic && config.GITHUB_MODE === 'disabled') && (config.GITHUB_MODE !== 'live' ||
       !/^[1-9]\d*$/.test(config.GITHUB_APP_ID) || !/^[a-z0-9-]+$/.test(config.GITHUB_APP_SLUG) ||
       !config.GITHUB_PRIVATE_KEY || config.GITHUB_WEBHOOK_SECRET.trim().length < 16 ||
       !/^[a-f0-9]{24}$/.test(process.env.GITHUB_PROJECT_ID ?? '') ||
       ![process.env.GITHUB_INSTALLATION_ID, process.env.GITHUB_REPOSITORY_ID].every(
-        value => Number.isSafeInteger(Number(value)) && Number(value) > 0) ||
-      !process.env.RESEND_FROM || !process.env.RESEND_API_KEY || !process.env.RESEND_DOMAIN) stop();
+        value => Number.isSafeInteger(Number(value)) && Number(value) > 0))) ||
+      (!academic && (!process.env.RESEND_FROM || !process.env.RESEND_API_KEY || !process.env.RESEND_DOMAIN))) stop();
   try { if (new URL(config.CLIENT_URL).origin !== config.CLIENT_URL) stop(); } catch { stop(); }
 } else {
   if (!validRoot || !lstatSync(envFile).isFile()
@@ -137,6 +140,8 @@ export function resolveAtlasV2Uri() {
   if (productionEnv) {
     const uri = validateAtlasV2Uri(process.env.MONGODB_URI);
     const target = new URL(uri);
+    if (academic && (target.hostname !== 'teamproof-cluster.hwyixda.mongodb.net' ||
+        target.username !== 'kartikya_teamproof')) stop();
     if (!/^[a-z0-9.-]+\.mongodb\.net$/i.test(process.env.ATLAS_HOST ?? '') ||
         target.protocol !== 'mongodb+srv:' || target.hostname !== process.env.ATLAS_HOST ||
         target.pathname !== '/teamproof_v2' || target.port || target.hash ||

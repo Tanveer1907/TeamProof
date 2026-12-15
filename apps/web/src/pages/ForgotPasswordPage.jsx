@@ -1,3 +1,4 @@
+import { academic } from '../profile.js';
 import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ArrowLeft, CheckCircle2, KeyRound, ShieldCheck } from 'lucide-react';
@@ -14,6 +15,9 @@ export function ForgotPasswordPage() {
   const [step, setStep] = useState('request');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+
+  if (academic) return <main className="p-8"><h1>Email recovery is temporarily unavailable.</h1>
+    <Link className="underline" to="/login">Return to sign in</Link></main>;
 
   function showStep(next) {
     setStep(next);

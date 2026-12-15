@@ -1,46 +1,25 @@
 services:
   - type: web
-    name: teamproof-api
-    runtime: docker
+    name: teamproof-v2-api
+    branch: deployment/teamproof-production
+    runtime: node
     plan: free
     autoDeployTrigger: off
-    healthCheckPath: /api/ready
+    buildCommand: npm ci --omit=dev --workspace=apps/api --include-workspace-root=false --no-audit --no-fund
+    startCommand: node --max-old-space-size=224 apps/api/src/server.js
+    healthCheckPath: /api/health
     envVars:
+      - key: NODE_VERSION
+        value: "22"
       - key: NODE_ENV
         value: production
+      - key: DEPLOYMENT_PROFILE
+        value: academic
+      - key: GITHUB_MODE
+        value: disabled
       - key: CLIENT_URL
-        sync: false
-      - key: MONGODB_URI
         sync: false
       - key: ATLAS_HOST
         sync: false
-      - key: GITHUB_MODE
-        sync: false
-      - key: GITHUB_APP_ID
-        sync: false
-      - key: GITHUB_APP_SLUG
-        sync: false
-      - key: GITHUB_PRIVATE_KEY
-        sync: false
-      - key: GITHUB_WEBHOOK_SECRET
-        sync: false
-      - key: GITHUB_INSTALLATION_ID
-        sync: false
-      - key: GITHUB_PROJECT_ID
-        sync: false
-      - key: GITHUB_REPOSITORY_ID
-        sync: false
-      - key: R2_ACCOUNT_ID
-        sync: false
-      - key: R2_BUCKET
-        sync: false
-      - key: R2_ACCESS_KEY_ID
-        sync: false
-      - key: R2_SECRET_ACCESS_KEY
-        sync: false
-      - key: RESEND_FROM
-        sync: false
-      - key: RESEND_DOMAIN
-        sync: false
-      - key: RESEND_API_KEY
-        sync: false
+      - key: V2_RECOVERY_VERIFIED
+        value: "false"
