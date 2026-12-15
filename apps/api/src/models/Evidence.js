@@ -22,6 +22,7 @@ const EvidenceSchema = new Schema(
       default: 'Code Development',
     },
     fileUrl: { type: String },
+    fileSha256: { type: String, select: false },
     externalUrl: { type: String },
     status: { type: String, enum: ['Submitted', 'Verified', 'Needs Changes'], default: 'Submitted' },
     requestedReviewer: { type: Schema.Types.ObjectId, ref: 'User' },

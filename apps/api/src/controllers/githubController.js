@@ -1,4 +1,5 @@
-import { githubLive, origin } from '../config/local.js';
+import { createHash } from 'node:crypto';
+import { githubLive, origin, productionEnv } from '../config/local.js';
 import { GitHubReceipt } from '../models/GitHubReceipt.js';
 import { binding, ingestFixture, login } from '../services/githubFixtures.js';
 import { Membership } from '../models/Membership.js';
@@ -52,6 +53,11 @@ export async function handleGitHubCallback(req, res) {
       return;
     }
 
+    if (productionEnv) {
+      if (installationIdNum !== Number(process.env.GITHUB_INSTALLATION_ID)) return res.sendStatus(403);
+      // Setup redirects never grant access or mutate a project.
+      return res.redirect(origin + '/github?installed=true&installationId=' + installationIdNum);
+    }
     // Upsert the installation record
     let installation = await GitHubInstallation.findOne({ installationId: installationIdNum });
     if (!installation) {
@@ -87,7 +93,7 @@ export async function handleGitHubCallback(req, res) {
     res.redirect(targetUrl);
   } catch (err) {
     console.error('Error in handleGitHubCallback:');
-    res.status(500).json({ error: err.message || 'Failed to process GitHub installation callback' });
+    res.status(500).json({ error: 'Failed to process GitHub installation callback' });
   }
 }
 
@@ -147,6 +153,7 @@ export async function listAvailableRepositories(req, res) {
     }
 
     let installationId = project.githubConnection?.installationId;
+    if (productionEnv) installationId = Number(process.env.GITHUB_INSTALLATION_ID);
 
     if (!installationId && req.query.installationId) {
       installationId = parseInt(String(req.query.installationId), 10);
@@ -194,7 +201,7 @@ export async function listAvailableRepositories(req, res) {
     });
   } catch (err) {
     console.error('Error in listAvailableRepositories:');
-    res.status(500).json({ error: err.message || 'Failed to list GitHub repositories.' });
+    res.status(500).json({ error: 'Failed to list GitHub repositories.' });
   }
 }
 
@@ -210,6 +217,7 @@ export async function connectRepository(req, res) {
     let defaultBranch = typeof req.body.defaultBranch === 'string' && req.body.defaultBranch.trim()
       ? req.body.defaultBranch.trim().slice(0, 200) : 'main';
 
+    if (productionEnv && repositoryId !== Number(process.env.GITHUB_REPOSITORY_ID)) return res.sendStatus(403);
     if (githubLive) {
       const repos = await listInstallationRepositories(installationId);
       const matched = repos.find(
@@ -245,7 +253,7 @@ export async function connectRepository(req, res) {
     });
     res.json({ success: true, connection: project.githubConnection });
   } catch (err) {
-    res.status(500).json({ error: githubLive ? (err.message || 'Failed to connect GitHub repository.') : 'Unable to bind fixture' });
+    res.status(500).json({ error: githubLive ? ('Failed to connect GitHub repository.') : 'Unable to bind fixture' });
   }
 }
 
@@ -274,7 +282,7 @@ export async function syncRepository(req, res) {
     });
   } catch (err) {
     console.error('Error in syncRepository:');
-    res.status(500).json({ error: err.message || 'Failed to sync repository.' });
+    res.status(500).json({ error: 'Failed to sync repository.' });
   }
 }
 
@@ -491,14 +499,34 @@ export async function handleGitHubWebhook(req, res) {
       return res.status(result.status).json(result.body);
     }
 
+    return await processDelivery(req, res, event, deliveryId);
+  } catch {
+    return res.status(500).json({ error: 'Webhook processing failed.' });
+  }
+}
+
+// Only called after signature verification by the HTTP handler.
+export async function processDelivery(req, res, event, deliveryId) {
+  try {
     const payload = req.body;
     const repoFullName = payload?.repository?.full_name;
     if (!repoFullName) {
       return res.status(400).json({ error: 'Missing repository.full_name in payload.' });
     }
 
+    if (!['push', 'pull_request', 'issues'].includes(event)) return res.sendStatus(204);
+    if (!deliveryId || deliveryId.length > 128) return res.sendStatus(400);
+    const installationId = payload.installation?.id;
+    const repositoryId = payload.repository.id;
+    if (!Number.isSafeInteger(installationId) || !Number.isSafeInteger(repositoryId)) return res.sendStatus(400);
+    if (productionEnv && (installationId !== Number(process.env.GITHUB_INSTALLATION_ID) ||
+        repositoryId !== Number(process.env.GITHUB_REPOSITORY_ID))) return res.sendStatus(204);
+    const digest = createHash('sha256').update(req.rawBody).digest('hex');
     const escaped = repoFullName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     const projects = await Project.find({
+      ...(productionEnv ? { _id: process.env.GITHUB_PROJECT_ID } : {}),
+      'githubConnection.installationId': installationId,
+      'githubConnection.repositoryId': repositoryId,
       'githubConnection.fullName': { $regex: new RegExp(`^${escaped}$`, 'i') },
     }).select('+githubContributorMappings');
 
@@ -508,11 +536,12 @@ export async function handleGitHubWebhook(req, res) {
 
     let processedCount = 0;
     for (const project of projects) {
-      if (deliveryId) {
-        const existingReceipt = await GitHubReceipt.findOne({ project: project._id, deliveryId });
-        if (existingReceipt) continue;
-        await GitHubReceipt.create({ project: project._id, deliveryId, event });
-      }
+      const key = { project: project._id, installationId, repositoryId, deliveryId };
+      const receipt = await GitHubReceipt.findOneAndUpdate(key, {
+        $setOnInsert: { ...key, digest, event },
+      }, { upsert: true, returnDocument: 'after' });
+      if (receipt.digest !== digest || receipt.event !== event) return res.sendStatus(409);
+      if (receipt.complete) continue;
 
       const scopeFields = {
         ...(typeof project.githubConnection?.installationId === 'number'
@@ -530,7 +559,7 @@ export async function handleGitHubWebhook(req, res) {
           const authorLogin = commit.author?.username || commit.committer?.username;
           const contributorId = await findMappedContributor(project, authorLogin);
           await GitHubActivity.findOneAndUpdate(
-            { project: project._id, activityType: 'commit', externalId: commitSha },
+            { project: project._id, ...scopeFields, activityType: 'commit', externalId: commitSha },
             {
               $setOnInsert: {
                 project: project._id, ...scopeFields, activityType: 'commit', externalId: commitSha,
@@ -561,7 +590,7 @@ export async function handleGitHubWebhook(req, res) {
         const contributorId = await findMappedContributor(project, authorLogin);
         const state = pr.merged ? 'merged' : pr.state;
         await GitHubActivity.findOneAndUpdate(
-          { project: project._id, activityType: 'pull_request', externalId: prNumber },
+          { project: project._id, ...scopeFields, activityType: 'pull_request', externalId: prNumber },
           {
             $setOnInsert: {
               project: project._id, ...scopeFields, activityType: 'pull_request', externalId: prNumber,
@@ -590,7 +619,7 @@ export async function handleGitHubWebhook(req, res) {
         const authorLogin = issue.user?.login;
         const contributorId = await findMappedContributor(project, authorLogin);
         await GitHubActivity.findOneAndUpdate(
-          { project: project._id, activityType: 'issue', externalId: issueNumber },
+          { project: project._id, ...scopeFields, activityType: 'issue', externalId: issueNumber },
           {
             $setOnInsert: {
               project: project._id, ...scopeFields, activityType: 'issue', externalId: issueNumber,
@@ -613,6 +642,7 @@ export async function handleGitHubWebhook(req, res) {
         );
         processedCount++;
       }
+      await GitHubReceipt.updateOne({ ...key, digest }, { $set: { complete: true } });
     }
 
     return res.json({ success: true, processedCount });

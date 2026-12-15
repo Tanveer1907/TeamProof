@@ -1,4 +1,5 @@
 import { createHash, randomBytes } from 'node:crypto';
+import { storage } from './objectStore.js';
 import { writeFile } from 'node:fs/promises';
 import { extname, join } from 'node:path';
 import { crc32 } from 'node:zlib';
@@ -124,6 +125,10 @@ export async function persistAttachment(file) {
     throw Object.assign(new Error('Unchecked attachment'), { status: 400 });
   }
   const key = BigInt('0x' + randomBytes(20).toString('hex')).toString() + permit.suffix;
+  if (storage) {
+    await storage.put(key, bytes);
+    return { fileUrl: '/uploads/' + key, fileSha256: permit.hash };
+  }
   await writeFile(join(uploadPath, key), bytes, { flag: 'wx', mode: 0o600 });
   return '/uploads/' + key;
 }

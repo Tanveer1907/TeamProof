@@ -17,6 +17,11 @@ const settings = z.object({
 // Never read the live key in Vitest. No ambient credential fallback or endpoint override.
 function load(project) {
   if (testing) return null;
+  if (process.env.NODE_ENV === 'production') {
+    const values = Object.fromEntries(Object.keys(settings.shape).map(key => [key, process.env[key]]));
+    const result = settings.safeParse(values);
+    return result.success && result.data.AI_SYNTHETIC_PROJECT_IDS.split(',').includes(project) ? result.data : null;
+  }
   let descriptor;
   try {
     descriptor = openSync(new URL('../../../../.env.gemini.local', import.meta.url),

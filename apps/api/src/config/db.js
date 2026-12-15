@@ -1,7 +1,7 @@
 import { realpathSync } from 'node:fs';
 import { resolve } from 'node:path';
 import mongoose from 'mongoose';
-import { approvedUri, dataPath, resolveAtlasV2Uri, testing } from './local.js';
+import { approvedUri, dataPath, resolveAtlasV2Uri, testing, productionEnv } from './local.js';
 
 let pending;
 let verifiedClient;
@@ -33,18 +33,28 @@ async function open(uri) {
 
 async function openAtlas(uri) {
   const client = new mongoose.mongo.MongoClient(uri, {
+    dbName: 'teamproof_v2', tls: true, maxPoolSize: 10, maxIdleTimeMS: 60000,
     serverSelectionTimeoutMS: 10000,
     socketTimeoutMS: 45000,
   });
   try {
     await client.connect();
-    await client.db('teamproof_v2').command({ ping: 1 });
+    const database = client.db('teamproof_v2');
+    await database.command({ ping: 1 });
+    if (productionEnv) {
+      const collections = await database.listCollections({}, { nameOnly: true }).toArray();
+      for (const name of ['users', 'projects', 'memberships', 'evidences']) {
+        if (!collections.some(row => row.name === name)) throw new Error('Missing V2 collection');
+      }
+      mongoose.set('autoIndex', false);
+      mongoose.set('autoCreate', false);
+    }
     mongoose.connection.setClient(client);
     verifiedClient = client;
     return mongoose;
   } catch (err) {
     await client.close();
-    throw new Error(`V2 Atlas unavailable (${err?.message || 'connection failed'}).`);
+    throw new Error('V2 Atlas unavailable');
   }
 }
 
@@ -66,7 +76,7 @@ export async function closeDB() {
   verifiedClient = undefined;
 }
 
-for (const signal of ['SIGINT', 'SIGTERM']) {
+if (!productionEnv) for (const signal of ['SIGINT', 'SIGTERM']) {
   process.once(signal, async () => {
     await closeDB();
     process.exit(0);

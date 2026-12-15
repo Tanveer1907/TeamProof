@@ -1,3 +1,4 @@
+import { processDelivery } from '../src/controllers/githubController.js';
 import { testUri, webhookSecret } from '../src/config/local.js';
 import { randomUUID } from 'node:crypto';
 const loginPassword = randomUUID();
@@ -100,6 +101,26 @@ describe('TeamProof GitHub Integration & Webhook Security Tests', () => {
       .field('description', 'HMAC SHA-256 verification design')
       .field('category', 'Code Development');
     testEvidence = evRes.body.evidence;
+  });
+
+  it('records a repository-scoped delivery once and rejects changed redelivery', async () => {
+    const project = await Project.create({
+      title: 'Delivery fixture', owner: ownerUser._id, description: 'Synthetic',
+      category: 'Software Engineering',
+      githubConnection: { installationId: 401, repositoryId: 502, fullName: 'fixture/Delivery' },
+    });
+    const body = {
+      installation: { id: 401 }, repository: { id: 502, full_name: 'fixture/Delivery' },
+      commits: [{ id: 'a'.repeat(40), message: 'Synthetic change' }],
+    };
+    const req = { body, rawBody: Buffer.from(JSON.stringify(body)) };
+    const res = { json: value => value, sendStatus: code => code, status() { return this; } };
+    const delivery = randomUUID();
+    expect(await processDelivery(req, res, 'push', delivery)).toMatchObject({ processedCount: 1 });
+    expect(await processDelivery(req, res, 'push', delivery)).toMatchObject({ processedCount: 0 });
+    req.rawBody = Buffer.from('changed');
+    expect(await processDelivery(req, res, 'push', delivery)).toBe(409);
+    expect(await GitHubActivity.countDocuments({ project: project._id })).toBe(1);
   });
 
   afterAll(async () => {

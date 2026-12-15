@@ -70,9 +70,15 @@ export function generateAppJWT() {
  * Exchanges the GitHub App JWT for a scoped installation access token.
  */
 export async function getInstallationAccessToken(installationId) {
+  const hosted = process.env.NODE_ENV === 'production';
+  if (hosted && installationId !== Number(process.env.GITHUB_INSTALLATION_ID)) {
+    throw new Error('Unexpected installation');
+  }
   const jwt = generateAppJWT();
   const response = await fetch(`https://api.github.com/app/installations/${installationId}/access_tokens`, {
     method: 'POST',
+    body: hosted ? JSON.stringify({ repository_ids: [Number(process.env.GITHUB_REPOSITORY_ID)],
+      permissions: { contents: 'read', issues: 'read', pull_requests: 'read' } }) : undefined,
     headers: {
       Authorization: `Bearer ${jwt}`,
       Accept: 'application/vnd.github+json',

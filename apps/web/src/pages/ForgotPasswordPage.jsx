@@ -66,8 +66,8 @@ export function ForgotPasswordPage() {
             <form key={step} method="post" onSubmit={submit} className="space-y-5 text-sm">
               <p className="text-[#52665A] dark:text-[#B8C7BF] leading-relaxed">
                 {step === 'request'
-                  ? 'This local build delivers a recovery code to the private development outbox. No email is sent.'
-                  : 'If the account exists, use the latest code in the private local outbox. It expires after 15 minutes. Resetting signs you out on all devices.'}
+                  ? 'Enter your account email to request a recovery code.'
+                  : 'If the account exists, use the latest recovery code sent to you. It expires after 15 minutes. Resetting signs you out on all devices.'}
               </p>
               {step === 'request' ? (
                 <label className="block font-medium">Email address

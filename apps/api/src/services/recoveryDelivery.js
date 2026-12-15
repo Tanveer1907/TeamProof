@@ -21,6 +21,26 @@ export async function deliverRecovery(message) {
     return;
   }
 
+  if (process.env.NODE_ENV === 'production') {
+    const { User } = await import('../models/User.js');
+    const user = await User.findOne({ email, closedAt: { $exists: false } }).select('_id').lean();
+    if (!user) throw new Error('Account unavailable');
+    const mailer = await createAccountMailer({
+      apiKey: process.env.RESEND_API_KEY, sender: process.env.RESEND_FROM,
+      verifiedDomain: process.env.RESEND_DOMAIN,
+    }, {
+      transport: fetch,
+      reserveAttempt: async () => {
+        const budget = User.db.collection('mailbudgets');
+        const day = new Date().toISOString().slice(0, 10);
+        const result = await budget.updateOne({ _id: day, count: { $not: { $gte: 100 } } },
+          { $inc: { count: 1 } }, { upsert: true });
+        return result.modifiedCount + result.upsertedCount === 1;
+      },
+    });
+    return mailer({ ...message, userId: String(user._id), kind: 'recovery' });
+  }
+
   // Strictly a single-user local transport. Keep the outbox outside Vite's
   // workspace, uploads and the repository. Never log mail contents or addresses.
   const outbox = join(dirname(dataPath), 'recovery-outbox');

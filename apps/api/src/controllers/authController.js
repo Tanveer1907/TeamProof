@@ -274,6 +274,14 @@ export async function requestRecovery(req, res, next) {
     const issued = await User.updateOne({ email, closedAt: { $exists: false } }, {
       $set: { recoveryDigest, recoveryExpires: expiresAt },
     }, { timestamps: false });
+    const hosted = process.env.NODE_ENV === 'production';
+    const respond = async () => {
+      await pause(Math.max(0, 180 - (Date.now() - started)));
+      res.status(202).json({ message: hosted ? 'If the account exists, check your email.'
+        : 'If the account exists, check the local recovery outbox.' });
+    };
+    // Provider latency must not reveal whether an account exists.
+    if (hosted) await respond();
     if (issued.matchedCount) {
       try {
         await deliverRecovery({ email, token, expiresAt });
@@ -281,12 +289,11 @@ export async function requestRecovery(req, res, next) {
         await User.updateOne({ email, recoveryDigest }, {
           $unset: { recoveryDigest: 1, recoveryExpires: 1 },
         }, { timestamps: false });
-        console.error('Local recovery delivery unavailable');
+        console.error('Recovery delivery unavailable');
       }
     }
     // Same public response and minimum latency even if the account is absent.
-    await pause(Math.max(0, 180 - (Date.now() - started)));
-    res.status(202).json({ message: 'If the account exists, check the local recovery outbox.' });
+    if (!hosted) await respond();
   } catch (error) { next(error); }
 }
 

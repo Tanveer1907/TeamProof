@@ -75,9 +75,10 @@ export async function createEvidence(req, res) {
       return res.status(400).json({ error: 'Invalid project reviewer' });
     }
 
-    let fileUrl = undefined;
+    let attachment = {};
     if (req.file) {
-      fileUrl = await persistAttachment(req.file);
+      const saved = await persistAttachment(req.file);
+      attachment = typeof saved === 'string' ? { fileUrl: saved } : saved;
     }
 
     const evidence = await Evidence.create({
@@ -88,7 +89,7 @@ export async function createEvidence(req, res) {
       title,
       description,
       category,
-      fileUrl,
+      ...attachment,
       externalUrl: externalUrl || undefined,
       requestedReviewer: requestedReviewerId || undefined,
       status: 'Submitted',

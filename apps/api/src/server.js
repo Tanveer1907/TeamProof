@@ -1,3 +1,7 @@
+import { productionEnv } from './config/local.js';
+import { storage } from './services/objectStore.js';
+import { scanAttachment } from './services/malwareScanner.js';
+import { closeDB } from './config/db.js';
 import express from 'express';
 import { accountRouter } from './routes/accountRoutes.js';
 import { assistantRouter } from './routes/assistantRoutes.js';
@@ -27,6 +31,7 @@ import mongoose from 'mongoose';
 
 const app = express();
 app.disable('x-powered-by');
+if (productionEnv) app.set('trust proxy', 1);
 app.use((req, res, next) => {
   if (!testing) {
     const started = performance.now();
@@ -40,7 +45,11 @@ app.use((req, res, next) => {
   if (req.path !== '/api/health') res.set('Cache-Control', 'private, no-store');
   res.set({ 'Referrer-Policy': 'no-referrer',
     'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'DENY' });
-  if (req.headers['sec-fetch-site'] === 'cross-site' ||
+  if (productionEnv && !req.secure && !['/api/health', '/api/ready'].includes(req.path)) {
+    return res.sendStatus(403);
+  }
+  const setup = req.method === 'GET' && req.path === '/api/v1/github/callback';
+  if ((!setup && req.headers['sec-fetch-site'] === 'cross-site') ||
       (!testing && !['GET', 'HEAD', 'OPTIONS'].includes(req.method) && req.path !== '/api/v1/github/webhook' &&
        req.headers.origin !== origin)) return res.sendStatus(403);
   next();
@@ -55,6 +64,9 @@ app.use((req, res, next) => {
 app.use(cors({ origin, credentials: true }));
 
 // Allow full multilingual requirements, keeping the larger budget limited to approval.
+app.post('/api/v1/github/webhook', express.json({
+  limit: '2mb', inflate: false, verify: (req, _res, bytes) => { req.rawBody = bytes; },
+}));
 app.post(dnaPath, express.json({ limit: '256kb' }));
 
 app.use(
@@ -79,9 +91,17 @@ app.get('/uploads/:filename', requireAuth, async (req, res, next) => {
   try {
     const { filename } = req.params;
     if (!/^[a-zA-Z0-9_-]+[.][a-zA-Z0-9]+$/.test(filename)) return res.sendStatus(404);
-    const evidence = await Evidence.findOne({ fileUrl: '/uploads/' + filename });
+    const evidence = await Evidence.findOne({ fileUrl: '/uploads/' + filename }).select('+fileSha256');
     if (!evidence || !await projectAccess(evidence.project, req.user._id)) return res.sendStatus(404);
     res.set({ 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff' });
+    if (storage) {
+      if (!evidence.fileSha256) return res.sendStatus(503);
+      const bytes = await storage.get(filename, evidence.fileSha256);
+      if (!await sessionIsCurrent(req.sessionId, req.user._id) ||
+          !await projectAccess(evidence.project, req.user._id)) return res.sendStatus(404);
+      res.set('Content-Security-Policy', "default-src 'none'; sandbox");
+      return res.attachment(filename).send(bytes);
+    }
     const file = await open(join(uploadPath, filename), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
       .catch(() => null);
     if (!file) return res.sendStatus(404);
@@ -120,6 +140,14 @@ if (!githubLive) {
   });
 }
 
+if (productionEnv) {
+  app.use('/api/v1/projects/:projectId/github', (req, res, next) => {
+    if (req.params.projectId !== process.env.GITHUB_PROJECT_ID &&
+        !['/status', '/activity'].includes(req.path)) return res.sendStatus(403);
+    next();
+  });
+}
+
 // Health check
 app.get('/api/health', (req, res) => {
   res.json({ status: 'ok', service: 'TeamProof API', timestamp: new Date() });
@@ -129,6 +157,10 @@ app.get('/api/ready', async (_req, res) => {
   try {
     if (mongoose.connection.readyState !== 1) throw new Error();
     await mongoose.connection.db.command({ ping: 1 }, { timeoutMS: 1500 });
+    if (storage) {
+      await Promise.all([storage.ready(), scanAttachment(Buffer.from('readiness'), uploadPath)]);
+      return res.json({ ready: true });
+    }
     const { access } = await import('node:fs/promises');
     await access(uploadPath, constants.R_OK | constants.W_OK);
     return res.json({ ready: true });
@@ -160,7 +192,21 @@ export { app };
 
 if (!testing) {
   connectDB().then(() => {
-    app.listen(port, '127.0.0.1', () => console.log('V2 API ready on loopback.'));
+    const server = app.listen(port, productionEnv ? '0.0.0.0' : '127.0.0.1');
+    if (productionEnv) {
+      let draining = false;
+      const shutdown = () => {
+        if (draining) return;
+        draining = true;
+        setTimeout(() => process.exit(1), 25000).unref();
+        server.close(async () => {
+          await closeDB();
+          process.exit(0);
+        });
+      };
+      process.once('SIGINT', shutdown);
+      process.once('SIGTERM', shutdown);
+    }
   }).catch(() => {
     console.error('V2 database check failed. API stopped.');
     process.exitCode = 1;
