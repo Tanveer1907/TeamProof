@@ -144,7 +144,9 @@ function LiveConnectionPanel({ projectId, currentUserId, statusData, activities,
       return data;
     },
     onSuccess: (data) => {
-      setFeedback({ ok: true, text: data.message || 'Repository synchronized.' });
+      const completed = data.syncedAt ? when.format(new Date(data.syncedAt)) : '';
+      setFeedback({ ok: data.success !== false,
+        text: [data.message || 'Repository synchronized.', completed].filter(Boolean).join(' · ') });
       onChanged();
     },
     onError: (err) => {
@@ -198,7 +200,7 @@ function LiveConnectionPanel({ projectId, currentUserId, statusData, activities,
           </strong>
           <p className="gh-repo">
             {statusData.connected
-              ? `Branch: ${statusData.branch || 'main'}${statusData.lastSyncedAt ? ` · Last synced: ${when.format(new Date(statusData.lastSyncedAt))}` : ' · Not synced yet'}`
+              ? `Manual sync · ${statusData.branch || 'main'} and deployment/teamproof-production`
               : 'Select a repository accessible to the TeamProof GitHub App.'}
           </p>
         </div>
@@ -385,7 +387,9 @@ export function GitHubActivityPage() {
       </header>
       {available && status.isSuccess && (
         <p>{historical
-          ? 'Live sync is disabled on this server. Refresh reloads saved events. A deployment administrator must configure the GitHub App to import new activity.'
+          ? status.data.outsideScope
+            ? 'This project shows saved GitHub activity only. Manual sync is restricted to the approved project.'
+            : 'Live sync is disabled on this server. Refresh reloads saved events. A deployment administrator must configure the GitHub App to import new activity.'
           : isLive
             ? 'Commit counts alone do not establish contribution credit.'
             : 'Explore sample repository events. Live sync is off.'}</p>

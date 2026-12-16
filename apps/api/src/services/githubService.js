@@ -226,12 +226,13 @@ async function insertUnseen(Activity, project, activityType, externalId, author,
   }
 }
 
-async function fetchActivityPages(fullName, token, resource, pages, truncated) {
+async function fetchActivityPages(fullName, token, resource, pages, truncated, branch) {
   const rows = [];
   const state = resource === 'commits' ? '' : 'state=all&';
+  const ref = branch ? 'sha=' + encodeURIComponent(branch) + '&' : '';
   for (let page = 1; page <= pages; page++) {
     const response = await fetch(
-      `https://api.github.com/repos/${fullName}/${resource}?${state}per_page=100&page=${page}`,
+      `https://api.github.com/repos/${fullName}/${resource}?${state}${ref}per_page=100&page=${page}`,
       { redirect: 'error', signal: AbortSignal.timeout(15000), headers: {
         Authorization: `Bearer ${token}`,
         Accept: 'application/vnd.github+json',
@@ -243,7 +244,7 @@ async function fetchActivityPages(fullName, token, resource, pages, truncated) {
     if (!Array.isArray(batch)) throw new Error(`Invalid GitHub ${resource} response`);
     rows.push(...batch);
     const more = /rel="next"/i.test(response.headers.get('link') || '');
-    if (more && page === pages) truncated.push(resource);
+    if (more && page === pages) truncated.push(branch || resource);
     if (!more && batch.length < 100) break;
   }
   return rows;
@@ -272,23 +273,37 @@ export async function syncRepositoryActivities(project, recheckAccess) {
   // safely because prior inserts are immutable and never counted twice.
   const truncated = [];
   const commits = await fetchActivityPages(fullName, token, 'commits', 3, truncated);
+  // Prefer the default branch when a SHA is reachable from both release lines.
+  const deployment = 'deployment/teamproof-production';
+  const bySha = new Map();
+  function collect(rows, branch) {
+    for (const commit of rows) {
+      if (typeof commit.sha !== 'string' || !/^[0-9a-f]{40}$/i.test(commit.sha)) {
+        throw new Error('Invalid GitHub activity identifier');
+      }
+      const sha = commit.sha.toLowerCase();
+      if (!bySha.has(sha)) bySha.set(sha, { commit, branch });
+    }
+  }
+  collect(commits, repo.defaultBranch);
+  if (process.env.NODE_ENV === 'production' && repo.defaultBranch !== deployment) {
+    collect(await fetchActivityPages(fullName, token, 'commits', 3, truncated, deployment), deployment);
+  }
   const pulls = await fetchActivityPages(fullName, token, 'pulls', 2, truncated);
   const issues = (await fetchActivityPages(fullName, token, 'issues', 1, truncated)).filter(i => !i.pull_request);
-  if (commits.some(c => !/^[0-9a-f]{40}$/i.test(c.sha)) ||
-      [...pulls, ...issues].some(row => !Number.isSafeInteger(row.number) || row.number <= 0)) {
+  if ([...pulls, ...issues].some(row => !Number.isSafeInteger(row.number) || row.number <= 0)) {
     throw new Error('Invalid GitHub activity identifier');
   }
 
   // Authentication and project binding may have changed during remote reads.
   if (recheckAccess) await recheckAccess();
   let syncedCommits = 0;
-  for (const commit of commits) {
-    const sha = commit.sha.toLowerCase();
+  for (const [sha, { commit, branch }] of bySha) {
     const message = commit.commit?.message;
     syncedCommits += await insertUnseen(GitHubActivity, project, 'commit', sha, commit.author, {
       title: message?.split('\n')[0] || 'No commit message',
       description: message, refNumber: sha.slice(0, 7), externalUrl: commit.html_url,
-      branch: repo.defaultBranch, occurredAt: new Date(commit.commit?.author?.date || Date.now()),
+      branch, occurredAt: new Date(commit.commit?.author?.date || Date.now()),
       githubAuthorName: commit.commit?.author?.name, githubAuthorEmail: commit.commit?.author?.email,
     });
   }

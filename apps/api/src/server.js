@@ -1,4 +1,4 @@
-import { academic, productionEnv } from './config/local.js';
+import { academic, productionEnv, githubWebhookEnabled } from './config/local.js';
 import { storage } from './services/objectStore.js';
 import { scanAttachment } from './services/malwareScanner.js';
 import { closeDB } from './config/db.js';
@@ -62,6 +62,13 @@ app.use((req, res, next) => {
   next();
 });
 app.use(cors({ origin, credentials: true }));
+
+// Reject even correctly signed deliveries before parsing or dispatching them.
+if (githubLive && !githubWebhookEnabled) {
+  app.post('/api/v1/github/webhook', (_req, res) => {
+    res.status(503).json({ error: 'GitHub webhook processing is disabled.' });
+  });
+}
 
 // Allow full multilingual requirements, keeping the larger budget limited to approval.
 app.post('/api/v1/github/webhook', express.json({

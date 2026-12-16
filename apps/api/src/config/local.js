@@ -101,6 +101,8 @@ export const fixturePassword = config.FIXTURE_PASSWORD;
 export const webhookSecret = config.GITHUB_WEBHOOK_SECRET;
 export const testUri = fixed.MONGODB_TEST_URI;
 export const githubMode = testing ? 'fixture' : config.GITHUB_MODE;
+// Only a separate, explicit production opt-in can allow live deliveries.
+export const githubWebhookEnabled = productionEnv && process.env.GITHUB_WEBHOOK_ENABLED === 'true';
 export const githubLive = !testing && config.GITHUB_MODE === 'live';
 export const githubConfig = githubLive
   ? Object.freeze({

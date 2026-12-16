@@ -1,4 +1,4 @@
-import { createHash, generateKeyPairSync, randomBytes, verify } from 'node:crypto';
+import { createHmac, createHash, generateKeyPairSync, randomBytes, verify } from 'node:crypto';
 import { afterAll, beforeAll, beforeEach, afterEach, expect, it, vi } from 'vitest';
 import mongoose from 'mongoose';
 import { connectDB, closeDB } from '../src/config/db.js';
@@ -6,11 +6,11 @@ import request from 'supertest';
 import { app } from '../src/server.js';
 import { Session } from '../src/models/Session.js';
 import { User } from '../src/models/User.js';
-import { cookieName, githubConfig, testUri } from '../src/config/local.js';
+import { cookieName, githubConfig, testUri, webhookSecret } from '../src/config/local.js';
 import { Membership } from '../src/models/Membership.js';
 import { Project } from '../src/models/Project.js';
 import { GitHubActivity } from '../src/models/GitHubActivity.js';
-import { syncRepositoryActivities } from '../src/services/githubService.js';
+import { syncRepositoryActivities, verifyWebhookSignature } from '../src/services/githubService.js';
 
 const mode = vi.hoisted(() => ({ historical: false }));
 vi.mock('../src/config/local.js', async importOriginal => ({
@@ -249,8 +249,9 @@ it('signs the actual exchange, scopes read access and keeps credentials out of f
   expect(claims.iss).toBe(githubConfig.appId);
   expect(JSON.parse(options.body)).toEqual({ repository_ids: [binding.repositoryId],
     permissions: { contents: 'read', pull_requests: 'read', issues: 'read' } });
-  expect(fetch.mock.calls.filter(([url]) => url.includes('/commits?'))
-    .every(([url]) => !new URL(url).searchParams.has('sha'))).toBe(true);
+  const refs = fetch.mock.calls.filter(([url]) => url.includes('/commits?'))
+    .map(([url]) => new URL(url).searchParams.get('sha'));
+  expect(refs).toEqual([null, 'deployment/teamproof-production']);
   responses.access_tokens = new Response('SYNTHETIC_DETAIL', { status: 401 });
   await expect(sync()).rejects.toThrow(/^Failed to obtain installation token \(401\)$/);
 });
@@ -317,4 +318,42 @@ it('returns real saved activity and historical mode with synchronization disable
   expect(activities.every(row => String(row.project) === target && !row.isDemoData)).toBe(true);
   expect(fetch).not.toHaveBeenCalled();
   expect(writes).not.toHaveBeenCalled();
+});
+
+it('blocks signed writes and unsigned deliveries while manual import works independently', async () => {
+  const info = await request(app).get('/api/v1/github/app-info').expect(200);
+  expect(info.body).toMatchObject({ configured: true, webhookEnabled: false });
+  const before = await snapshot();
+  const payload = JSON.stringify({
+    installation: { id: binding.installationId },
+    repository: { id: binding.repositoryId, full_name: binding.fullName },
+    commits: [commit('a'), commit('9')].map(c => ({ id: c.sha, message: 'blocked' })),
+  });
+  const signature = 'sha256=' + createHmac('sha256', webhookSecret).update(payload).digest('hex');
+  expect(verifyWebhookSignature(Buffer.from(payload), signature)).toBe(true);
+  expect(verifyWebhookSignature(Buffer.from(payload + ' '), signature)).toBe(false);
+  const send = () => request(app).post('/api/v1/github/webhook')
+    .set('Content-Type', 'application/json').set('x-github-event', 'push')
+    .set('x-github-delivery', 'isolated-disabled').send(payload);
+  await send().set('x-hub-signature-256', signature).expect(503, /webhook processing is disabled/);
+  await send().expect(503, /webhook processing is disabled/);
+  expect(await snapshot()).toBe(before);
+  expect(writes).not.toHaveBeenCalled();
+  responses.commits = [commit('9')];
+  await expect(sync()).resolves.toMatchObject(counts(1, 0, 0));
+  const imported = await snapshot();
+  await send().set('x-hub-signature-256', signature).expect(503);
+  await expect(sync()).resolves.toMatchObject(counts(0, 0, 0));
+  expect(await snapshot()).toBe(imported);
+});
+
+it('imports deployment-only commits and counts a shared SHA just once', async () => {
+  const normal = fetch.getMockImplementation();
+  responses.commits = [commit('6')];
+  fetch.mockImplementation(url => new URL(url).searchParams.has('sha')
+    ? Response.json([commit('6'), commit('8')]) : normal(url));
+  await expect(sync()).resolves.toMatchObject(counts(2, 0, 0));
+  expect((await Activity.findOne({ externalId: commit('6').sha })).branch).toBe('main');
+  expect((await Activity.findOne({ externalId: commit('8').sha })).branch).toBe('deployment/teamproof-production');
+  await expect(sync()).resolves.toMatchObject(counts(0, 0, 0));
 });

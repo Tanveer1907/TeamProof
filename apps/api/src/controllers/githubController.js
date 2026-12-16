@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { githubLive, origin, productionEnv } from '../config/local.js';
+import { githubLive, githubWebhookEnabled, origin, productionEnv } from '../config/local.js';
 import { GitHubReceipt } from '../models/GitHubReceipt.js';
 import { binding, ingestFixture, login } from '../services/githubFixtures.js';
 import { sessionIsCurrent } from '../models/Session.js';
@@ -31,6 +31,7 @@ export async function getGitHubAppInfo(req, res) {
 
   res.json({
     configured,
+    webhookEnabled: githubLive && githubWebhookEnabled,
     appSlug,
     installUrl,
   });
@@ -100,7 +101,8 @@ export async function handleGitHubCallback(req, res) {
 
 export async function getGitHubStatus(req, res) {
   try {
-    if (!githubLive) {
+    const outsideScope = productionEnv && req.params.projectId !== process.env.GITHUB_PROJECT_ID;
+    if (!githubLive || outsideScope) {
       const project = await Project.findById(req.params.projectId).select('githubConnection').lean();
       if (!project) return res.status(404).json({ error: 'Project unavailable' });
       const conn = project.githubConnection;
@@ -109,7 +111,7 @@ export async function getGitHubStatus(req, res) {
         connected: !productionEnv && connected, fixture: !productionEnv, historical: productionEnv, verified: false,
         repository: connected ? conn.fullName : null,
         branch: connected ? conn.defaultBranch ?? null : null,
-        isConfigured: false, installUrl: null,
+        outsideScope: githubLive && outsideScope, isConfigured: false, installUrl: null,
       });
     }
 
@@ -497,6 +499,9 @@ export async function mapContributor(req, res) {
 }
 
 export async function handleGitHubWebhook(req, res) {
+  if (githubLive && !githubWebhookEnabled) {
+    return res.status(503).json({ error: 'GitHub webhook processing is disabled.' });
+  }
   try {
     if (!verifyWebhookSignature(req.rawBody, req.header('x-hub-signature-256'))) {
       return res.status(401).json({ error: 'Invalid HMAC SHA-256 signature.' });
