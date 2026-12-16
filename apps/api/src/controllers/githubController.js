@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { githubLive, origin, productionEnv } from '../config/local.js';
 import { GitHubReceipt } from '../models/GitHubReceipt.js';
 import { binding, ingestFixture, login } from '../services/githubFixtures.js';
+import { sessionIsCurrent } from '../models/Session.js';
 import { Membership } from '../models/Membership.js';
 import { Project } from '../models/Project.js';
 import { GitHubActivity } from '../models/GitHubActivity.js';
@@ -274,10 +275,21 @@ export async function syncRepository(req, res) {
       return;
     }
 
-    const result = await syncRepositoryActivities(project);
+    const result = await syncRepositoryActivities(project, async () => {
+      const { installationId, repositoryId, fullName } = project.githubConnection;
+      const [current, member, bound] = await Promise.all([
+        sessionIsCurrent(req.sessionId, req.user._id),
+        Membership.exists({ project: project._id, user: req.user._id, status: 'active' }),
+        Project.exists({ _id: project._id, 'githubConnection.installationId': installationId,
+          'githubConnection.repositoryId': repositoryId, 'githubConnection.fullName': fullName }),
+      ]);
+      if (!current || !member || !bound) throw new Error('GitHub sync access changed');
+    });
+    const limited = result.truncated.length > 0;
     res.json({
-      success: true,
-      message: `Synchronized ${result.syncedCommits} commits and ${result.syncedPRs} pull requests.`,
+      success: !limited,
+      message: (limited ? `Partial import. Page limit reached for ${result.truncated.join(', ')}. ` : '') +
+        `Inserted ${result.syncedCommits} commits, ${result.syncedPRs} pull requests and ${result.syncedIssues} issues.`,
       ...result,
     });
   } catch (err) {

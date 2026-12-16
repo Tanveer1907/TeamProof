@@ -51,7 +51,7 @@ export function generateAppJWT() {
   const header = { alg: 'RS256', typ: 'JWT' };
   const payload = {
     iat: now - 60, // allow 60 seconds clock drift
-    exp: now + 600, // 10 minutes max expiration allowed by GitHub
+    exp: now + 480, // Nine minutes including the clock-skew allowance.
     iss: appId,
   };
 
@@ -76,7 +76,7 @@ export async function getInstallationAccessToken(installationId) {
   }
   const jwt = generateAppJWT();
   const response = await fetch(`https://api.github.com/app/installations/${installationId}/access_tokens`, {
-    method: 'POST',
+    method: 'POST', redirect: 'error', signal: AbortSignal.timeout(15000),
     body: hosted ? JSON.stringify({ repository_ids: [Number(process.env.GITHUB_REPOSITORY_ID)],
       permissions: { contents: 'read', issues: 'read', pull_requests: 'read' } }) : undefined,
     headers: {
@@ -87,11 +87,14 @@ export async function getInstallationAccessToken(installationId) {
   });
 
   if (!response.ok) {
-    const errorBody = await response.text();
-    throw new Error(`Failed to obtain installation token (${response.status}): ${errorBody}`);
+    throw new Error(`Failed to obtain installation token (${response.status})`);
   }
 
   const data = await response.json();
+  if (typeof data.token !== 'string' || !data.token.trim() ||
+      !(Date.parse(data.expires_at) > Date.now() + 30000)) {
+    throw new Error('Missing or expiring GitHub installation token');
+  }
   return data.token;
 }
 
@@ -122,8 +125,12 @@ export async function listAppInstallations() {
  */
 export async function listInstallationRepositories(installationId) {
   const token = await getInstallationAccessToken(installationId);
+  return repositoriesForToken(token);
+}
+
+async function repositoriesForToken(token) {
   const response = await fetch('https://api.github.com/installation/repositories?per_page=100', {
-    method: 'GET',
+    method: 'GET', redirect: 'error', signal: AbortSignal.timeout(15000),
     headers: {
       Authorization: `Bearer ${token}`,
       Accept: 'application/vnd.github+json',
@@ -132,8 +139,7 @@ export async function listInstallationRepositories(installationId) {
   });
 
   if (!response.ok) {
-    const errorBody = await response.text();
-    throw new Error(`Failed to list repositories for installation ${installationId} (${response.status}): ${errorBody}`);
+    throw new Error(`Failed to list installation repositories (${response.status})`);
   }
 
   const data = await response.json();
@@ -220,13 +226,13 @@ async function insertUnseen(Activity, project, activityType, externalId, author,
   }
 }
 
-async function fetchActivityPages(fullName, token, resource, pages) {
+async function fetchActivityPages(fullName, token, resource, pages, truncated) {
   const rows = [];
   const state = resource === 'commits' ? '' : 'state=all&';
   for (let page = 1; page <= pages; page++) {
     const response = await fetch(
       `https://api.github.com/repos/${fullName}/${resource}?${state}per_page=100&page=${page}`,
-      { headers: {
+      { redirect: 'error', signal: AbortSignal.timeout(15000), headers: {
         Authorization: `Bearer ${token}`,
         Accept: 'application/vnd.github+json',
         'User-Agent': 'TeamProof-Platform',
@@ -236,38 +242,45 @@ async function fetchActivityPages(fullName, token, resource, pages) {
     const batch = await response.json();
     if (!Array.isArray(batch)) throw new Error(`Invalid GitHub ${resource} response`);
     rows.push(...batch);
-    if (batch.length < 100) break;
+    const more = /rel="next"/i.test(response.headers.get('link') || '');
+    if (more && page === pages) truncated.push(resource);
+    if (!more && batch.length < 100) break;
   }
   return rows;
 }
 
-export async function syncRepositoryActivities(project) {
+export async function syncRepositoryActivities(project, recheckAccess) {
   const { installationId, repositoryId, fullName } = project.githubConnection ?? {};
   if (!Number.isSafeInteger(installationId) || installationId <= 0 ||
       !Number.isSafeInteger(repositoryId) || repositoryId <= 0 || !fullName ||
       (process.env.NODE_ENV === 'production' && (
         String(project._id) !== '6b06f922ca77af68fa3f63f3' ||
         String(project._id) !== process.env.GITHUB_PROJECT_ID ||
+        installationId !== 185391120 || repositoryId !== 1469931623 ||
+        fullName.toLowerCase() !== 'tanveer1907/teamproof' ||
         installationId !== Number(process.env.GITHUB_INSTALLATION_ID) ||
         repositoryId !== Number(process.env.GITHUB_REPOSITORY_ID)
       ))) throw new Error('Unexpected GitHub sync scope');
 
-  const repos = await listInstallationRepositories(installationId);
+  const token = await getInstallationAccessToken(installationId);
+  const repos = await repositoriesForToken(token);
   const repo = repos.find(r => r.id === repositoryId && r.fullName.toLowerCase() === fullName.toLowerCase());
   if (!repo) throw new Error('GitHub repository access denied');
-  const token = await getInstallationAccessToken(installationId);
   const { GitHubActivity } = await import('../models/GitHubActivity.js');
 
   // Finish all remote reads before inserting. A failed local insert can be retried
   // safely because prior inserts are immutable and never counted twice.
-  const commits = await fetchActivityPages(fullName, token, 'commits', 3);
-  const pulls = await fetchActivityPages(fullName, token, 'pulls', 2);
-  const issues = (await fetchActivityPages(fullName, token, 'issues', 1)).filter(i => !i.pull_request);
+  const truncated = [];
+  const commits = await fetchActivityPages(fullName, token, 'commits', 3, truncated);
+  const pulls = await fetchActivityPages(fullName, token, 'pulls', 2, truncated);
+  const issues = (await fetchActivityPages(fullName, token, 'issues', 1, truncated)).filter(i => !i.pull_request);
   if (commits.some(c => !/^[0-9a-f]{40}$/i.test(c.sha)) ||
       [...pulls, ...issues].some(row => !Number.isSafeInteger(row.number) || row.number <= 0)) {
     throw new Error('Invalid GitHub activity identifier');
   }
 
+  // Authentication and project binding may have changed during remote reads.
+  if (recheckAccess) await recheckAccess();
   let syncedCommits = 0;
   for (const commit of commits) {
     const sha = commit.sha.toLowerCase();
@@ -295,5 +308,5 @@ export async function syncRepositoryActivities(project) {
 
   const syncedPRs = await insertNumbered(pulls, 'pull_request', 'Pull Request');
   const syncedIssues = await insertNumbered(issues, 'issue', 'Issue');
-  return { syncedCommits, syncedPRs, syncedIssues, syncedAt: new Date() };
+  return { syncedCommits, syncedPRs, syncedIssues, truncated, syncedAt: new Date() };
 }
