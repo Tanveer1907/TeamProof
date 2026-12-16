@@ -187,238 +187,113 @@ export async function findMappedContributor(project, githubUsername) {
   return mapping.user;
 }
 
-/**
- * Synchronizes genuine commits and pull requests from GitHub into TeamProof.
- */
-export async function syncRepositoryActivities(project) {
-  const installationId = project.githubConnection?.installationId;
-  const repositoryId = project.githubConnection?.repositoryId;
-  const fullName = project.githubConnection?.fullName;
-  if (!installationId || !fullName) {
-    return { syncedCommits: 0, syncedPRs: 0, syncedIssues: 0 };
-  }
+// Preserve legacy rows with random IDs, including rows without installation fields.
+// A stable ObjectId also serializes competing manual inserts via MongoDB's built-in
+// _id index, even on hosted databases where automatic index creation is disabled.
+async function insertUnseen(Activity, project, activityType, externalId, author, fields) {
+  const { installationId, repositoryId, fullName } = project.githubConnection;
+  const identity = { project: project._id, activityType, externalId };
+  const match = { ...identity, $or: [
+    { repositoryId },
+    { repositoryId: null, repository: fullName },
+  ] };
+  if (await Activity.exists(match).collation({ locale: 'en', strength: 2 })) return 0;
 
+  const id = crypto.createHash('sha256')
+    .update(JSON.stringify([String(project._id), repositoryId, activityType, externalId]))
+    .digest('hex').slice(0, 24);
+  const contributor = await findMappedContributor(project, author?.login);
+  try {
+    // Never use an update, even for a no-op match. Mongoose adds updatedAt.
+    await Activity.create({
+      _id: id, ...identity, installationId, repositoryId, repository: fullName,
+      isDemoData: false, ...fields,
+      githubUserId: author?.id, githubUsername: author?.login,
+      githubAuthorAvatar: author?.avatar_url,
+      ...(contributor ? { candidate: contributor, contributor } : {}),
+    });
+    return 1;
+  } catch (error) {
+    // Only a confirmed duplicate of this activity is safe to ignore.
+    if (error.code === 11000 && await Activity.exists({ ...identity, repositoryId })) return 0;
+    throw error;
+  }
+}
+
+async function fetchActivityPages(fullName, token, resource, pages) {
+  const rows = [];
+  const state = resource === 'commits' ? '' : 'state=all&';
+  for (let page = 1; page <= pages; page++) {
+    const response = await fetch(
+      `https://api.github.com/repos/${fullName}/${resource}?${state}per_page=100&page=${page}`,
+      { headers: {
+        Authorization: `Bearer ${token}`,
+        Accept: 'application/vnd.github+json',
+        'User-Agent': 'TeamProof-Platform',
+      } }
+    );
+    if (!response.ok) throw new Error(`GitHub ${resource} fetch returned ${response.status}`);
+    const batch = await response.json();
+    if (!Array.isArray(batch)) throw new Error(`Invalid GitHub ${resource} response`);
+    rows.push(...batch);
+    if (batch.length < 100) break;
+  }
+  return rows;
+}
+
+export async function syncRepositoryActivities(project) {
+  const { installationId, repositoryId, fullName } = project.githubConnection ?? {};
+  if (!Number.isSafeInteger(installationId) || installationId <= 0 ||
+      !Number.isSafeInteger(repositoryId) || repositoryId <= 0 || !fullName ||
+      (process.env.NODE_ENV === 'production' && (
+        String(project._id) !== '6b06f922ca77af68fa3f63f3' ||
+        String(project._id) !== process.env.GITHUB_PROJECT_ID ||
+        installationId !== Number(process.env.GITHUB_INSTALLATION_ID) ||
+        repositoryId !== Number(process.env.GITHUB_REPOSITORY_ID)
+      ))) throw new Error('Unexpected GitHub sync scope');
+
+  const repos = await listInstallationRepositories(installationId);
+  const repo = repos.find(r => r.id === repositoryId && r.fullName.toLowerCase() === fullName.toLowerCase());
+  if (!repo) throw new Error('GitHub repository access denied');
   const token = await getInstallationAccessToken(installationId);
-  const [owner, name] = fullName.split('/');
   const { GitHubActivity } = await import('../models/GitHubActivity.js');
 
-  // Verify repository access under this installation before syncing
-  const repos = await listInstallationRepositories(installationId);
-  const hasAccess = repos.some(
-    (repo) => repo.fullName.toLowerCase() === fullName.toLowerCase()
-  );
-  if (!hasAccess) {
-    throw new Error(`Installation ${installationId} does not have access to repository ${fullName}.`);
+  // Finish all remote reads before inserting. A failed local insert can be retried
+  // safely because prior inserts are immutable and never counted twice.
+  const commits = await fetchActivityPages(fullName, token, 'commits', 3);
+  const pulls = await fetchActivityPages(fullName, token, 'pulls', 2);
+  const issues = (await fetchActivityPages(fullName, token, 'issues', 1)).filter(i => !i.pull_request);
+  if (commits.some(c => !/^[0-9a-f]{40}$/i.test(c.sha)) ||
+      [...pulls, ...issues].some(row => !Number.isSafeInteger(row.number) || row.number <= 0)) {
+    throw new Error('Invalid GitHub activity identifier');
   }
 
-  const scopeFields = {
-    ...(typeof installationId === 'number' ? { installationId } : {}),
-    ...(typeof repositoryId === 'number' ? { repositoryId } : {}),
-  };
-
-  // 1. Fetch recent commits from GitHub (paginated, up to 300)
   let syncedCommits = 0;
-  try {
-    const commits = [];
-    for (let page = 1; page <= 3; page++) {
-      const commitsRes = await fetch(
-        `https://api.github.com/repos/${owner}/${name}/commits?per_page=100&page=${page}`,
-        {
-          headers: {
-            Authorization: `Bearer ${token}`,
-            Accept: 'application/vnd.github+json',
-            'User-Agent': 'TeamProof-Platform',
-          },
-        }
-      );
-      if (!commitsRes.ok) {
-        throw new Error(`GitHub commits fetch returned ${commitsRes.status}`);
-      }
-      const batch = await commitsRes.json();
-      if (!Array.isArray(batch) || batch.length === 0) break;
-      commits.push(...batch);
-      if (batch.length < 100) break;
-    }
-
-    for (const commit of commits) {
-      const commitSha = commit.sha;
-      const authorLogin = commit.author?.login;
-      const authorId = commit.author?.id;
-      const authorEmail = commit.commit?.author?.email;
-      const authorName = commit.commit?.author?.name;
-      const message = commit.commit?.message;
-
-      const contributorId = await findMappedContributor(project, authorLogin);
-
-      await GitHubActivity.findOneAndUpdate(
-        {
-          project: project._id,
-          activityType: 'commit',
-          externalId: commitSha,
-        },
-        {
-          $setOnInsert: {
-            project: project._id,
-            ...scopeFields,
-            activityType: 'commit',
-            externalId: commitSha,
-            repository: fullName,
-            occurredAt: new Date(commit.commit?.author?.date || Date.now()),
-            isDemoData: false,
-          },
-          $set: {
-            title: (message || 'No commit message').split('\n')[0],
-            description: message,
-            refNumber: commitSha.substring(0, 7),
-            externalUrl: commit.html_url,
-            branch: project.githubConnection?.defaultBranch || 'main',
-            ...(typeof authorId === 'number' ? { githubUserId: authorId } : {}),
-            githubUsername: authorLogin ? authorLogin.toLowerCase() : undefined,
-            githubAuthorName: authorName,
-            githubAuthorEmail: authorEmail,
-            githubAuthorAvatar: commit.author?.avatar_url,
-            ...(contributorId ? { candidate: contributorId, contributor: contributorId } : {}),
-          },
-        },
-        { upsert: true, returnDocument: 'after' }
-      );
-      syncedCommits++;
-    }
-  } catch (err) {
-    console.error('GitHub commit synchronization failed:', err.message);
-    throw err;
+  for (const commit of commits) {
+    const sha = commit.sha.toLowerCase();
+    const message = commit.commit?.message;
+    syncedCommits += await insertUnseen(GitHubActivity, project, 'commit', sha, commit.author, {
+      title: message?.split('\n')[0] || 'No commit message',
+      description: message, refNumber: sha.slice(0, 7), externalUrl: commit.html_url,
+      branch: repo.defaultBranch, occurredAt: new Date(commit.commit?.author?.date || Date.now()),
+      githubAuthorName: commit.commit?.author?.name, githubAuthorEmail: commit.commit?.author?.email,
+    });
   }
 
-  // 2. Fetch recent pull requests from GitHub (paginated, up to 200)
-  let syncedPRs = 0;
-  try {
-    const pulls = [];
-    for (let page = 1; page <= 2; page++) {
-      const pullsRes = await fetch(
-        `https://api.github.com/repos/${owner}/${name}/pulls?state=all&per_page=100&page=${page}`,
-        {
-          headers: {
-            Authorization: `Bearer ${token}`,
-            Accept: 'application/vnd.github+json',
-            'User-Agent': 'TeamProof-Platform',
-          },
-        }
-      );
-      if (!pullsRes.ok) break;
-      const batch = await pullsRes.json();
-      if (!Array.isArray(batch) || batch.length === 0) break;
-      pulls.push(...batch);
-      if (batch.length < 100) break;
+  async function insertNumbered(rows, type, label) {
+    let inserted = 0;
+    for (const row of rows) {
+      inserted += await insertUnseen(GitHubActivity, project, type, String(row.number), row.user, {
+        title: row.title || `${label} #${row.number}`,
+        description: row.body || '', refNumber: `#${row.number}`, externalUrl: row.html_url,
+        branch: row.head?.ref, state: row.merged_at ? 'merged' : row.state,
+        occurredAt: new Date(row.updated_at || row.created_at || Date.now()),
+      });
     }
-
-    for (const pr of pulls) {
-      const prNumber = String(pr.number);
-      const authorLogin = pr.user?.login;
-      const authorId = pr.user?.id;
-      const contributorId = await findMappedContributor(project, authorLogin);
-      const state = pr.merged_at ? 'merged' : pr.state;
-
-      await GitHubActivity.findOneAndUpdate(
-        {
-          project: project._id,
-          activityType: 'pull_request',
-          externalId: prNumber,
-        },
-        {
-          $setOnInsert: {
-            project: project._id,
-            ...scopeFields,
-            activityType: 'pull_request',
-            externalId: prNumber,
-            repository: fullName,
-            isDemoData: false,
-          },
-          $set: {
-            title: pr.title || `Pull Request #${prNumber}`,
-            description: pr.body || '',
-            refNumber: `#${prNumber}`,
-            externalUrl: pr.html_url,
-            branch: pr.head?.ref,
-            state,
-            occurredAt: new Date(pr.updated_at || pr.created_at || Date.now()),
-            ...(typeof authorId === 'number' ? { githubUserId: authorId } : {}),
-            githubUsername: authorLogin ? authorLogin.toLowerCase() : undefined,
-            githubAuthorAvatar: pr.user?.avatar_url,
-            ...(contributorId ? { candidate: contributorId, contributor: contributorId } : {}),
-          },
-        },
-        { upsert: true, returnDocument: 'after' }
-      );
-      syncedPRs++;
-    }
-  } catch (err) {
-    console.error('GitHub pull request synchronization failed:', err.message);
+    return inserted;
   }
 
-  // 3. Fetch recent issues (excluding PRs) from GitHub
-  let syncedIssues = 0;
-  try {
-    const issuesRes = await fetch(
-      `https://api.github.com/repos/${owner}/${name}/issues?state=all&per_page=100`,
-      {
-        headers: {
-          Authorization: `Bearer ${token}`,
-          Accept: 'application/vnd.github+json',
-          'User-Agent': 'TeamProof-Platform',
-        },
-      }
-    );
-    if (issuesRes.ok) {
-      const issues = await issuesRes.json();
-      for (const issue of issues) {
-        if (issue.pull_request) continue;
-        const issueNumber = String(issue.number);
-        const authorLogin = issue.user?.login;
-        const authorId = issue.user?.id;
-        const contributorId = await findMappedContributor(project, authorLogin);
-
-        await GitHubActivity.findOneAndUpdate(
-          {
-            project: project._id,
-            activityType: 'issue',
-            externalId: issueNumber,
-          },
-          {
-            $setOnInsert: {
-              project: project._id,
-              ...scopeFields,
-              activityType: 'issue',
-              externalId: issueNumber,
-              repository: fullName,
-              isDemoData: false,
-            },
-            $set: {
-              title: issue.title || `Issue #${issueNumber}`,
-              description: issue.body || '',
-              refNumber: `#${issueNumber}`,
-              externalUrl: issue.html_url,
-              state: issue.state,
-              occurredAt: new Date(issue.updated_at || issue.created_at || Date.now()),
-              ...(typeof authorId === 'number' ? { githubUserId: authorId } : {}),
-              githubUsername: authorLogin ? authorLogin.toLowerCase() : undefined,
-              githubAuthorAvatar: issue.user?.avatar_url,
-              ...(contributorId ? { candidate: contributorId, contributor: contributorId } : {}),
-            },
-          },
-          { upsert: true, returnDocument: 'after' }
-        );
-        syncedIssues++;
-      }
-    }
-  } catch (err) {
-    console.error('GitHub issues synchronization failed:', err.message);
-  }
-
-  const syncedAt = new Date();
-  if (typeof project.save === 'function' && project.githubConnection) {
-    project.githubConnection.lastSyncedAt = syncedAt;
-    await project.save();
-  }
-
-  return { syncedCommits, syncedPRs, syncedIssues, syncedAt };
+  const syncedPRs = await insertNumbered(pulls, 'pull_request', 'Pull Request');
+  const syncedIssues = await insertNumbered(issues, 'issue', 'Issue');
+  return { syncedCommits, syncedPRs, syncedIssues, syncedAt: new Date() };
 }
